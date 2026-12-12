@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -149,6 +149,7 @@ const CMDS = [
   ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)'], ['/add-dir', 'Darme acceso a otra carpeta'],
   ['/proyecto', 'Abrir una carpeta en el explorador'], ['/volver', 'Regresar a la carpeta anterior'],
   ['/rewind', 'Regresar código y conversación a un mensaje anterior'], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude'],
+  ['/version', 'Ver qué versión de CLI Claude tienes abierta'],
   ['/remote-control', 'Seguir esta sesión desde el celular o la web'], ['/claude', 'Abrir Claude Code completo aquí'],
   ['/resume', 'Seguir una conversación o proyecto anterior'], ['/compact', 'Resumir la conversación'], ['/init', 'Crear CLAUDE.md del proyecto'],
   ['/review', 'Revisar cambios'], ['/mcp', 'Conectores MCP'], ['/agents', 'Agentes'], ['/hooks', 'Hooks'], ['/memory', 'Memoria'],
@@ -198,7 +199,9 @@ function doUpdate() {
         ? 'No actualicé porque modificaste archivos de CLI Claude. Tus cambios siguen intactos; guárdalos o descártalos y vuelve a intentar.'
         : 'No pude actualizar: ' + (err.split('\n')[0] || e.message) });
     } else {
-      CH.msgs.push({ role: 'tool', text: `✓ CLI Claude actualizado${UPD.notes.length ? ': ' + UPD.notes.join(' · ') : ''}. Se aplica la próxima vez que lo abras; puedes seguir trabajando.` });
+      let nv = '';
+      try { nv = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).version; } catch {}
+      CH.msgs.push({ role: 'tool', text: `✓ Descargada la v${nv || '?'} (tienes abierta la v${VERSION})${UPD.notes.length ? ' · ' + UPD.notes.join(' · ') : ''}. Cierra con Ctrl+Q y vuelve a abrir cli-claude para usarla; mientras, puedes seguir trabajando.` });
       UPD.available = 0;
     }
     requestRender();
@@ -489,6 +492,12 @@ function sendChat() {
         return setRoot(p, true);
       }
       case '/volver': return goBack();
+      case '/version': case '/versión': {
+        let disk = '';
+        try { disk = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).version; } catch {}
+        CH.msgs.push({ role: 'tool', text: `CLI Claude v${VERSION}` + (disk && disk !== VERSION ? ` · ya descargaste la v${disk}: cierra con Ctrl+Q y vuelve a abrir para usarla` : ' · es la versión que tienes instalada') });
+        return checkUpdate(true);
+      }
       case '/actualizar': case '/update': return UPD.available ? doUpdate() : (checkUpdate(false), undefined);
       case '/resume': case '/continuar': return openResume();
       case '/rewind': case '/regresar': return openRewind();
@@ -1127,7 +1136,7 @@ function seg(segs, width, fill) {
   return o + R;
 }
 function tabBar(w) {
-  const brand = ' ◆ CLI Claude ';
+  const brand = ` ◆ CLI Claude v${VERSION} `;
   const segs = [[brand, R + bg(C.accent) + fg(C.dark) + B]];
   const tabs = S.bufs.map((b, i) => {
     const label = ` ${path.basename(b.path)}${b.dirty ? ' ●' : ''}  `;
@@ -1176,7 +1185,7 @@ function welcomeRow(r, ew, H) {
     [['╭──────────────────────────────╮', P + fg(C.accent)]],
     [['│     ◆  C L I   C L A U D E   │', P + fg(C.accent) + B]],
     [['╰──────────────────────────────╯', P + fg(C.accent)]],
-    [['editor de código ligero para tu terminal', P + fg(C.dim)]],
+    [['editor de código ligero para tu terminal  ·  ', P + fg(C.dim)], ['v' + VERSION, P + fg(C.accent) + B]],
     [],
     ...HELP.map(([k, d]) => [[k.padStart(16) + '   ', P + fg(C.accent) + B], [d.padEnd(32), P + fg(C.fg)]]),
   ];
