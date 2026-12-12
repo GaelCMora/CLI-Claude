@@ -107,11 +107,39 @@ Al abrirlo, el cursor está en el chat. Escribe lo que necesitas y presiona **En
 
 Mientras trabaja vas viendo:
 
-- **Cada paso** que da (`› Read app.js`, `› Edit app.js`).
-- **El archivo que edita**, que se abre solo en el editor del centro en la línea del cambio.
+- **Qué está haciendo y cuánto lleva:** `✻ Cocinando… 12s · ↓ 1.4k tokens · Esc para detener`.
+- **Cada paso** que da, con las líneas que agregó y quitó: `› Edit app.js +5 −1`.
+- **El archivo que edita**, que se abre solo en el editor del centro, con una **barra verde** junto a cada línea que cambió. Si no te gusta el cambio, `Ctrl+Z` en el editor lo deshace.
 - **El explorador**, que se cambia solo cuando crea un proyecto nuevo. Presiona `Backspace` en el explorador o escribe `/volver` para regresar a la carpeta anterior.
+- **Al terminar:** cuántos tokens gastó y qué tan grande va la conversación.
+
+**¿Se te ocurrió otra cosa mientras trabaja?** Escríbela y presiona Enter: queda **en cola (⏳)** y se envía sola en cuanto termine.
 
 Claude sabe qué archivo tienes abierto y en qué línea está tu cursor, así que basta con decir *"arregla esto"*.
+
+### Modos: Manual, Auto, Plan y Todo
+
+Cambia de modo con **⇧Tab** en el chat o con `/modo`. El modo activo se ve abajo del chat:
+
+| Modo | Claude puede |
+|---|---|
+| **✎ Manual** (el inicial) | Leer, crear y editar archivos. No ejecuta comandos. |
+| **⏵⏵ Auto** | Decide solo: edita y ejecuta lo que es seguro. |
+| **⏸ Plan** | Solo analiza y te propone un plan, sin cambiar nada. Ideal antes de un cambio grande. |
+| **⚡ Todo** | Edita y ejecuta cualquier comando sin preguntar. Úsalo solo en proyectos en los que confíes. |
+
+### Barra de uso
+
+Junto al modo aparece cuánto llevas de tu límite de Claude: **5h ▰▰▰▰▰▱▱▱▱▱ 51%** y **sem ▰▰▰▰▱▱▱▱▱▱ 46%**. Se pone amarilla después del 60% y roja después del 85%, para que no te quedes sin mensajes a la mitad de algo.
+
+### Gasta menos tokens
+
+CLI Claude te avisa cuando una conversación ya es muy larga y te sugiere `/compact` o `/nuevo`. `/consejos` muestra lo que llevas gastado y las mejores prácticas:
+
+- **Un tema por conversación:** cada mensaje reenvía toda la conversación anterior.
+- **Sé específico:** "en `src/app.js`, la función `calcular`…" evita que Claude lea de más.
+- **Elige el modelo según la tarea:** Haiku o Sonnet para cambios simples, Opus para lo difícil.
+- **Abre el IDE en la carpeta del proyecto**, no en todo el disco.
 
 ---
 
@@ -125,12 +153,16 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 |---|---|
 | `/resume` | **Seguir una conversación anterior** de cualquier proyecto: carga el historial y abre su carpeta. |
 | `/rewind` | **Regresar en el tiempo:** eliges un mensaje anterior y se deshacen los cambios que Claude hizo a tus archivos desde ahí. La conversación también regresa a ese punto. |
-| `/remote-control` | **Seguir desde el celular o la web:** activa el control remoto en un solo paso. Abre [claude.ai/code](https://claude.ai/code) o la app de Claude y entra a la sesión. Escribe `/exit` para volver al IDE. |
+| `/remote-control` | **Seguir desde el celular o la web, sin salir del IDE:** la sesión remota corre en segundo plano y el chat te da el link. Ábrelo en la app de Claude o en [claude.ai/code](https://claude.ai/code). Arriba verás **● remoto**. Sigue encendido aunque cierres el IDE; `/remote-off` lo apaga. |
+| `/skills` | **Tus skills:** las tuyas, las del proyecto y las de plugins, agrupadas y con buscador. También aparecen marcadas con ★ al escribir `/`. |
 | `/modelo` | **Selector de modelo:** Opus, Sonnet o Haiku, con las flechas. El modelo activo se ve arriba del chat. |
-| `/tema` | **Cambiar colores:** Claude, Medianoche, Bosque, Uva o Claro. Se ven en vivo mientras te mueves por la lista, `Esc` deja los colores que tenías y tu elección se guarda. |
+| `/modo` | Manual, Auto, Plan o Todo (también con ⇧Tab). |
+| `/tema` | **11 temas** con vista previa en vivo. `Esc` deja los colores que tenías y tu elección se guarda. |
+| `/create-theme …` | **Describe tu tema y Claude lo crea:** `/create-theme cyberpunk morado con verde neón`. Se guarda y aparece en `/tema` con ★. |
+| `/consejos` | Tokens gastados en la sesión y cómo gastar menos. |
+| `/rendimiento` | RAM y CPU que está usando CLI Claude. |
 | `/version` | Ver qué versión tienes abierta. |
 | `/nuevo` | Empezar una conversación nueva. |
-| `/permisos` | Permitir que Claude ejecute comandos (instalar paquetes, correr pruebas…). Vuelve a escribirlo para quitar el permiso. |
 | `/add-dir ruta` | Darle acceso a otra carpeta. |
 | `/proyecto ruta` · `/volver` | Cambiar de carpeta en el explorador, o regresar a la anterior. |
 | `/claude` | Abrir Claude Code completo en la misma conversación. |
@@ -146,12 +178,29 @@ Tus conversaciones anteriores aparecen agrupadas por fecha (Hoy, Ayer, Esta sema
 
 <img src="docs/model.svg" alt="Selector de modelos con Opus, Sonnet y Haiku" width="100%">
 
-### Permisos
+### Temas: `/tema` y `/create-theme`
 
-| Modo | Claude puede |
+Claude, Medianoche, Bosque, Uva, Océano, Atardecer, Ártico, Neón, Café, Alto contraste y Claro. También puedes crear el tuyo describiéndolo con `/create-theme`.
+
+<img src="docs/themes.svg" alt="Selector de temas con vista previa" width="100%">
+
+Los temas creados se guardan en `~/.cli-claude.json`, en `customThemes`. Puedes editarlos a mano o compartirlos.
+
+---
+
+## Ligero de verdad
+
+| | RAM aproximada |
 |---|---|
-| **Normal** (el inicial) | Leer, crear y editar archivos del proyecto. |
-| **`/permisos`** | Además, ejecutar comandos en tu terminal **sin preguntarte cada vez**. Úsalo solo en proyectos en los que confíes. |
+| **CLI Claude** | **~40 MB** (medido con un proyecto abierto; `/rendimiento` te muestra el tuyo) |
+| VS Code con extensiones | cientos de MB a más de 1 GB, según extensiones y proyecto |
+
+La RAM de CLI Claude se ve siempre en la esquina inferior derecha. Mientras Claude responde, el proceso `claude` usa su propia memoria aparte y se cierra al terminar cada respuesta.
+
+**Y además:**
+- **Mouse:** clic en archivos, pestañas y código, y rueda para desplazar. Para seleccionar texto con el mouse, mantén `Shift` presionado.
+- **Git:** los archivos modificados se ven en amarillo (`M`), los nuevos en verde (`U`) y los borrados en rojo (`D`).
+- **Archivos grandes:** los colores de sintaxis se guardan en caché, así que el editor no se traba.
 
 ---
 
@@ -207,7 +256,19 @@ Claude solo trabaja dentro de la carpeta donde abriste `cli-claude`. Ábrelo des
 <details>
 <summary><b>"Sin permiso para: Bash / PowerShell"</b></summary>
 
-En el modo normal Claude no ejecuta comandos. Escribe `/permisos` si quieres que pueda hacerlo.
+En el modo **Manual** Claude no ejecuta comandos. Cambia a **Auto** o **Todo** con ⇧Tab.
+</details>
+
+<details>
+<summary><b>/remote-control dice que la carpeta no es de confianza</b></summary>
+
+El control remoto en segundo plano solo funciona en carpetas que ya aceptaste en Claude Code. Escribe `/claude`, acepta "Trust this folder", sal con `/exit` y vuelve a usar `/remote-control`.
+</details>
+
+<details>
+<summary><b>Claude dejó de responder o dice que tu sesión venció</b></summary>
+
+Tu sesión de Claude Code caducó. Ejecuta `claude auth login` en una terminal, inicia sesión y vuelve a abrir CLI Claude.
 </details>
 
 <details>
