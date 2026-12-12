@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.12.0
+- **Límites de uso para tus programas:** con `limitsCommand` en `~/.cli-claude.json`, CLI Claude le pasa el uso de 5 horas y semanal como JSON (solo Windows).
+
 ## 1.11.0
 - **El celular se ve como el CLI:** con los colores de tu tema, en tu idioma y con los +/− en verde y rojo.
 - **Foto desde el celular:** toma una o elige de la galería y Claude la ve.

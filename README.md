@@ -121,6 +121,16 @@ El túnel sale desde tu computadora: no abre puertos ni muestra tu IP. La direcc
 - El tráfico del túnel pasa por Cloudflare, que lo cifra hasta sus servidores y de ahí a tu computadora.
 - En una computadora del trabajo, revisa que las reglas de tu empresa permitan túneles.
 
+### Límites de uso para otros programas
+
+Si quieres mostrar tu uso en otro lado (luces del teclado, un widget), agrega a `~/.cli-claude.json` un comando como lista:
+
+```json
+"limitsCommand": ["py", "C:\\ruta\\mi_script.py", "limites"]
+```
+
+Cada vez que Claude informa los límites, CLI Claude lo ejecuta y le manda por stdin un JSON con `five_hour` y `seven_day`. Solo en Windows; si falla, se ignora.
+
 ### Idioma
 
 CLI Claude usa el idioma de tu equipo: español o inglés. Para cambiarlo escribe `/idioma en` o `/idioma es`, o `/idioma` para elegirlo con las flechas. Se recuerda para la próxima vez.

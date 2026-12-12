@@ -86,6 +86,19 @@ test('/movil fuera: túnel, cookie segura y la clave se anula tras 5 fallos', ()
   assert(r.screen.includes('https://prueba-de-test.trycloudflare.com'), 'no mostró la dirección del túnel');
   assert(r.anon === 401 && r.afterFive === 401, 'la clave seguía viva tras 5 fallos: ' + r.afterFive);
 });
+test('pasa los límites de uso al comando de "limitsCommand"', () => {
+  if (process.platform !== 'win32') return;
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lim-test-'));
+  const out = path.join(dir, 'recibido.json'), sink = path.join(dir, 'sink.js'), claude = path.join(dir, 'claude.js');
+  fs.writeFileSync(sink, "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>require('fs').writeFileSync(process.argv[2],d))");
+  fs.writeFileSync(claude, "process.stdin.resume().on('end',()=>{console.log(JSON.stringify({type:'rate_limit_event',rate_limit_info:{unifiedWindows:{five_hour:{utilization:0.5}}}}));console.log(JSON.stringify({type:'result',usage:{}}))})");
+  writeCfg({ limitsCommand: [process.execPath, sink, out] });
+  screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_FOCUS: 'chat', CLI_CLAUDE_INPUT: 'hola', CLI_CLAUDE_KEYS: '\\r', CLI_CLAUDE_WAIT: '4000' });
+  const got = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null;
+  fs.rmSync(dir, { recursive: true, force: true });
+  writeCfg({});
+  assert(got && got.five_hour && got.five_hour.utilization === 0.5, 'el comando no recibió los límites');
+});
 test('con idioma inglés muestra el tutorial en inglés', () => {
   writeCfg({ lang: 'en', tutorialDone: false });
   const all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');

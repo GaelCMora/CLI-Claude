@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -970,6 +970,20 @@ function toolSummary(c) {
   let arg = i.file_path ? path.relative(S.root, i.file_path) : (i.command || i.pattern || i.url || i.query || i.description || '');
   return `${c.name} ${String(arg).replace(/\s+/g, ' ')}`.slice(0, 300);
 }
+// Opcional (solo Windows): pasar los límites de uso, como JSON por stdin, a un programa tuyo
+// (por ejemplo, las luces de un teclado). En ~/.cli-claude.json, como lista y sin shell:
+//   "limitsCommand": ["py", "C:\\ruta\\mi_script.py", "limites"]
+function sendLimits(w) {
+  if (!IS_WIN) return;
+  const cmd = loadConfig().limitsCommand;
+  if (!Array.isArray(cmd) || !cmd.length || !cmd.every(x => typeof x === 'string')) return;
+  try {
+    const p = spawn(cmd[0], cmd.slice(1), { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    p.on('error', () => {}); p.stdin.on('error', () => {}); // si falla, el IDE ni se entera
+    p.stdin.end(JSON.stringify(w));
+    p.unref();
+  } catch {}
+}
 function onClaudeEvent(e) {
   if (e.session_id) CH.session = e.session_id;
   if (e.type === 'system' && e.subtype === 'compact_boundary' && e.compact_metadata) { // /compact terminó
@@ -982,6 +996,7 @@ function onClaudeEvent(e) {
     const w = e.rate_limit_info.unifiedWindows || {};
     if (w.five_hour) LIM.five = w.five_hour;
     if (w.seven_day) LIM.week = w.seven_day;
+    sendLimits(w);
   }
   if (e.type === 'stream_event' && e.event) { // tokens en vivo (también de subagentes)
     const ev = e.event;
