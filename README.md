@@ -94,6 +94,10 @@ cli-claude --install-menu
 
 Presiona la tecla **Windows**, escribe **CLI Claude** y Enter, igual que con cmd. Puedes anclarlo a Inicio o a la barra de tareas con clic derecho. En Linux aparece en tu menú de aplicaciones. Para quitarlo: `cli-claude --uninstall-menu`.
 
+### Idioma
+
+CLI Claude usa el idioma de tu equipo: español o inglés. Para cambiarlo escribe `/idioma en` o `/idioma es`, o `/idioma` para elegirlo con las flechas. Se recuerda para la próxima vez.
+
 ### Actualizar
 
 CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás **↑ /actualizar** arriba del chat:

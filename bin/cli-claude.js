@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -414,12 +414,25 @@ CH.queue = []; CH.attach = [];
   if (['acceptEdits', 'auto', 'plan', 'bypassPermissions'].includes(cfg.mode)) CH.mode = cfg.mode;
   if (typeof cfg.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,99}$/.test(cfg.model)) CH.model = cfg.model;
 }
+// ─────────────── idioma: el del equipo; se cambia con /idioma ───────────────
+function detectLang() {
+  const saved = loadConfig().lang;
+  if (saved === 'es' || saved === 'en') return saved;
+  const loc = String(Intl.DateTimeFormat().resolvedOptions().locale || process.env.LANG || '').toLowerCase();
+  return loc.startsWith('es') ? 'es' : 'en';
+}
+let LANG = detectLang();
+const tr = (es, en) => (LANG === 'en' && en) || es;
 const MODES = [
-  { id: 'acceptEdits', name: 'Manual', icon: '▸', desc: 'edita archivos; no ejecuta comandos', color: () => C.fn },
-  { id: 'auto', name: 'Auto', icon: '⏵⏵', desc: 'decide solo: edita y ejecuta lo que es seguro', color: () => C.type },
-  { id: 'plan', name: 'Plan', icon: '‖', desc: 'solo analiza y propone un plan, sin cambiar nada', color: () => C.kw },
-  { id: 'bypassPermissions', name: 'Todo', icon: '↯', desc: 'edita y ejecuta cualquier cosa sin preguntar (cuidado)', color: () => C.key },
+  { id: 'acceptEdits', icon: '▸', color: () => C.fn, n: ['Manual', 'Manual'], d: ['edita archivos; no ejecuta comandos', 'edits files; does not run commands'] },
+  { id: 'auto', icon: '⏵⏵', color: () => C.type, n: ['Auto', 'Auto'], d: ['decide solo: edita y ejecuta lo que es seguro', 'decides on its own: edits and runs what is safe'] },
+  { id: 'plan', icon: '‖', color: () => C.kw, n: ['Plan', 'Plan'], d: ['solo analiza y propone un plan, sin cambiar nada', 'only analyzes and proposes a plan, changes nothing'] },
+  { id: 'bypassPermissions', icon: '↯', color: () => C.key, n: ['Todo', 'All'], d: ['edita y ejecuta cualquier cosa sin preguntar (cuidado)', 'edits and runs anything without asking (careful)'] },
 ];
+for (const m of MODES) {
+  Object.defineProperty(m, 'name', { get() { return tr(this.n[0], this.n[1]); } });
+  Object.defineProperty(m, 'desc', { get() { return tr(this.d[0], this.d[1]); } });
+}
 // ═══════════ orquestador: Haiku busca · el IDE explora · Opus planea · Sonnet ejecuta ═══════════
 // El ahorro sale de tres cosas:
 //  1. Las tareas chicas NO se orquestan: van directo a Sonnet (o a Haiku si es una pregunta corta).
@@ -534,19 +547,19 @@ const WORDS = ['Pensando', 'Cocinando', 'Tramando', 'Hilando', 'Puliendo', 'Expl
 const TURN = { start: 0, out: 0, base: 0, est: 0, word: 'Pensando' };
 const LIM = { five: null, week: null };
 const CMDS = [
-  ['/nuevo', 'Conversación nueva'], ['/permisos', 'Elegir modo de trabajo y permisos'],
-  ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)'], ['/orquestar', 'Haiku busca, Opus planea, Sonnet ejecuta (ahorra tokens)'], ['/add-dir', 'Darme acceso a otra carpeta'],
-  ['/proyecto', 'Abrir una carpeta en el explorador'], ['/volver', 'Regresar a la carpeta anterior'],
-  ['/rewind', 'Regresar código y conversación a un mensaje anterior'], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude'],
-  ['/version', 'Ver qué versión de CLI Claude tienes abierta'], ['/tema', 'Cambiar los colores (con vista previa)'],
-  ['/remote-control', 'Seguir desde el celular o la web (sin salir del IDE)'], ['/remote-off', 'Apagar el control remoto'],
-  ['/revisar', 'Ver los archivos que cambió Claude'], ['/aceptar', 'Aceptar todos los cambios de Claude'], ['/rechazar', 'Rechazar todos (vuelven a como estaban)'],
-  ['/buscar', 'Buscar texto en todo el proyecto (Alt+F)'], ['/copiar', 'Copiar el último código que escribió Claude'],
-  ['/modo', 'Manual, Auto, Plan o Todo (también ⇧Tab)'], ['/imagen', 'Adjuntar la imagen del portapapeles (también Alt+V)'], ['/create-theme', 'Describe un tema y Claude lo crea'],
-  ['/skills', 'Ver y usar tus skills'], ['/consejos', 'Tokens gastados y cómo gastar menos'], ['/rendimiento', 'RAM y CPU que usa CLI Claude'], ['/claude', 'Abrir Claude Code completo aquí'],
-  ['/resume', 'Seguir una conversación o proyecto anterior'], ['/compact', 'Resumir la conversación'], ['/init', 'Crear CLAUDE.md del proyecto'],
-  ['/review', 'Revisar cambios'], ['/mcp', 'Conectores MCP'], ['/agents', 'Agentes'], ['/hooks', 'Hooks'], ['/memory', 'Memoria'],
-  ['/config', 'Configuración'], ['/status', 'Estado de la cuenta'], ['/usage', 'Uso y límites'], ['/login', 'Iniciar sesión'], ['/doctor', 'Diagnóstico'],
+  ['/nuevo', 'Conversación nueva', "New conversation"], ['/idioma', 'Cambiar el idioma (español o English)', "Change language (Español or English)"], ['/permisos', 'Elegir modo de trabajo y permisos', "Choose work mode and permissions"],
+  ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)', "Choose model (Opus, Sonnet, Haiku)"], ['/orquestar', 'Haiku busca, Opus planea, Sonnet ejecuta (ahorra tokens)', "Haiku searches, Opus plans, Sonnet executes (saves tokens)"], ['/add-dir', 'Darme acceso a otra carpeta', "Give me access to another folder"],
+  ['/proyecto', 'Abrir una carpeta en el explorador', "Open a folder in the explorer"], ['/volver', 'Regresar a la carpeta anterior', "Go back to the previous folder"],
+  ['/rewind', 'Regresar código y conversación a un mensaje anterior', "Go back code and conversation to an earlier message"], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude', "Check and install the new CLI Claude version"],
+  ['/version', 'Ver qué versión de CLI Claude tienes abierta', "See which CLI Claude version you have open"], ['/tema', 'Cambiar los colores (con vista previa)', "Change colors (with preview)"],
+  ['/remote-control', 'Seguir desde el celular o la web (sin salir del IDE)', "Continue from your phone or the web (without leaving the IDE)"], ['/remote-off', 'Apagar el control remoto', "Turn off remote control"],
+  ['/revisar', 'Ver los archivos que cambió Claude', "See the files Claude changed"], ['/aceptar', 'Aceptar todos los cambios de Claude', "Accept all Claude changes"], ['/rechazar', 'Rechazar todos (vuelven a como estaban)', "Reject all (restore them)"],
+  ['/buscar', 'Buscar texto en todo el proyecto (Alt+F)', "Search text in the whole project (Alt+F)"], ['/copiar', 'Copiar el último código que escribió Claude', "Copy the last code Claude wrote"],
+  ['/modo', 'Manual, Auto, Plan o Todo (también ⇧Tab)', "Manual, Auto, Plan or All (also ⇧Tab)"], ['/imagen', 'Adjuntar la imagen del portapapeles (también Alt+V)', "Attach the clipboard image (also Alt+V)"], ['/create-theme', 'Describe un tema y Claude lo crea', "Describe a theme and Claude creates it"],
+  ['/skills', 'Ver y usar tus skills', "See and use your skills"], ['/consejos', 'Tokens gastados y cómo gastar menos', "Tokens spent and how to spend less"], ['/rendimiento', 'RAM y CPU que usa CLI Claude', "RAM and CPU used by CLI Claude"], ['/claude', 'Abrir Claude Code completo aquí', "Open full Claude Code here"],
+  ['/resume', 'Seguir una conversación o proyecto anterior', "Continue a previous conversation or project"], ['/compact', 'Resumir la conversación', "Summarize the conversation"], ['/init', 'Crear CLAUDE.md del proyecto', "Create the project CLAUDE.md"],
+  ['/review', 'Revisar cambios', "Review changes"], ['/mcp', 'Conectores MCP', "MCP connectors"], ['/agents', 'Agentes', "Agents"], ['/hooks', 'Hooks', "Hooks"], ['/memory', 'Memoria', "Memory"],
+  ['/config', 'Configuración', "Settings"], ['/status', 'Estado de la cuenta', "Account status"], ['/usage', 'Uso y límites', "Usage and limits"], ['/login', 'Iniciar sesión', "Sign in"], ['/doctor', 'Diagnóstico', "Diagnostics"],
 ];
 function showInEditor(p, snippet) {
   if (!fs.existsSync(p)) return;
@@ -617,12 +630,12 @@ function doUpdate() {
 }
 
 const MODELS = [
-  [null, 'Predeterminado', 'El que tengas configurado en Claude Code'],
-  ['opus', 'Opus', 'El más capaz: tareas difíciles y proyectos grandes'],
-  ['sonnet', 'Sonnet', 'Rápido y muy bueno para el día a día'],
-  ['haiku', 'Haiku', 'El más rápido y económico: cambios simples'],
+  [null, 'Predeterminado', 'El que tengas configurado en Claude Code', 'Default', 'The one you have set in Claude Code'],
+  ['opus', 'Opus', 'El más capaz: tareas difíciles y proyectos grandes', 'Opus', 'The most capable: hard tasks and big projects'],
+  ['sonnet', 'Sonnet', 'Rápido y muy bueno para el día a día', 'Sonnet', 'Fast and very good for everyday work'],
+  ['haiku', 'Haiku', 'El más rápido y económico: cambios simples', 'Haiku', 'The fastest and cheapest: simple changes'],
 ];
-const modelName = () => (MODELS.find(m => m[0] === CH.model) || [, CH.model])[1];
+const modelName = () => { const m = MODELS.find(x => x[0] === CH.model); return m ? tr(m[1], m[3]) : CH.model; };
 // ─────────────── ejecutar `claude` de forma segura ───────────────
 // Se busca el ejecutable real para lanzarlo SIN shell: así ningún argumento (nombres de carpeta,
 // nombre de sesión, modelo…) puede interpretarse como comando. Solo si no se encuentra se usa el
@@ -765,7 +778,7 @@ function openResume() {
   openPicker('Retomar conversación', items.map(it => ({
     group: dayGroup(it.t),
     title: it.title,
-    sub: `${path.basename(it.cwd) || it.cwd}  ·  ${it.count} ${it.count === 1 ? 'mensaje' : 'mensajes'}  ·  hace ${ago(it.t)}`,
+    sub: `${path.basename(it.cwd) || it.cwd}  ·  ${it.count} ${tr(it.count === 1 ? 'mensaje' : 'mensajes', it.count === 1 ? 'message' : 'messages')}  ·  ${tr('hace ' + ago(it.t), ago(it.t) + ' ago')}`,
     note: it.last ? 'último: ' + it.last : '',
     it,
   })), x => pickSession(x.it));
@@ -1045,8 +1058,8 @@ function sendChat() {
           if (!SAFE_ID.test(arg)) return flash('✗ Nombre de modelo no válido');
           CH.model = arg; saveConfig({ model: arg }); return flash(`Modelo: ${arg}`);
         }
-        return openPicker('Elegir modelo', MODELS.map(([id, name, desc]) => ({
-          title: (CH.model === id ? '● ' : '  ') + name, sub: desc, id,
+        return openPicker('Elegir modelo', MODELS.map(([id, name, desc, en, endesc]) => ({
+          title: (CH.model === id ? '● ' : '  ') + tr(name, en), sub: tr(desc, endesc), id,
         })), x => { CH.model = x.id; saveConfig({ model: x.id }); S.picker = null; flash(`✓ Modelo: ${modelName()}`); });
       case '/add-dir': {
         if (!arg) return flash('Uso: /add-dir E:\\');
@@ -1088,6 +1101,13 @@ function sendChat() {
         return CH.msgs.push({ role: 'tip', text: ORCH.on
           ? 'Orquestador encendido. Preguntas cortas → Haiku; tareas chicas → Sonnet directo; tareas grandes → Haiku busca, Opus planea y Sonnet ejecuta. /orquestar otra vez para apagarlo.'
           : 'Orquestador apagado: todo va al modelo que elegiste con /modelo.' });
+      case '/idioma': case '/language': case '/lang': {
+        const pick = arg.toLowerCase();
+        const apply = code => { LANG = code; saveConfig({ lang: code }); S.picker = null; flash(code === 'en' ? 'Language: English' : 'Idioma: español'); };
+        if (pick === 'es' || pick === 'en') return apply(pick);
+        return openPicker(tr('Idioma', 'Language'), [['es', 'Español', 'Interfaz en español'], ['en', 'English', 'Interface in English']]
+          .map(([code, title, sub]) => ({ title: (LANG === code ? '● ' : '  ') + title, sub, code })), x => apply(x.code));
+      }
       case '/tutorial': case '/ayuda': S.tut = { page: 0, back: 'chat' }; S.focus = 'tut'; return;
       // Comandos que Claude Code sabe correr sin pantalla: se quedan dentro del IDE
       case '/compact':
@@ -1255,9 +1275,9 @@ function chatLines(width) {
     return head.concat(rows.slice(start, start + body), [[' ↑↓ elegir · Enter abrir · Esc cancelar', P + fg(C.gutter)]]);
   }
   if (!CH.msgs.length) {
-    rows.push(['', P], [' Hola, soy Claude.', P + fg(C.accent) + B], ['', P]);
-    for (const l of wrap('Pídeme lo que quieras sobre tu proyecto: explicar código, arreglar errores, crear archivos o refactorizar. Veo el archivo que tienes abierto.', tw)) rows.push([' ' + l, P + fg(C.fg)]);
-    rows.push(['', P], [' /resume    seguir un proyecto anterior', P + fg(C.dim)], [' /nuevo     conversación nueva', P + fg(C.dim)], [' /          ver todos los comandos', P + fg(C.dim)]);
+    rows.push(['', P], [tr(' Hola, soy Claude.', ' Hi, I\'m Claude.'), P + fg(C.accent) + B], ['', P]);
+    for (const l of wrap(tr('Pídeme lo que quieras sobre tu proyecto: explicar código, arreglar errores, crear archivos o refactorizar. Veo el archivo que tienes abierto.', 'Ask me anything about your project: explain code, fix bugs, create files or refactor. I can see the file you have open.'), tw)) rows.push([' ' + l, P + fg(C.fg)]);
+    rows.push(['', P], [tr(' /resume    seguir un proyecto anterior', ' /resume    continue a previous project'), P + fg(C.dim)], [tr(' /nuevo     conversación nueva', ' /nuevo     new conversation'), P + fg(C.dim)], [tr(' /          ver todos los comandos', ' /          all commands'), P + fg(C.dim)]);
     return rows.concat(paletteRows(width));
   }
   let prev = null;
@@ -1316,7 +1336,7 @@ function paletteMatches() {
   const q = CH.input.toLowerCase();
   if (!S.skillList) { S.skillList = listSkills(); S.skillNames = new Set(S.skillList.map(s => s.name.toLowerCase())); }
   const skills = S.skillList.map(s => ['/' + s.name, '★ skill · ' + (s.desc || '')]);
-  return CMDS.concat(skills).filter(([c]) => c.toLowerCase().startsWith(q));
+  return CMDS.map(([c, d, e]) => [c, tr(d, e)]).concat(skills).filter(([c]) => c.toLowerCase().startsWith(q));
 }
 function paletteRows(width) {
   const m = paletteMatches();
@@ -1357,7 +1377,7 @@ function chatRow(r, cw, H, lines) {
       segs.push([' ' + lbl + ' ', P + fg(C.dim)], ['▰'.repeat(n), P + fg(col)], ['▱'.repeat(10 - n), P + fg(C.guide)], [` ${pct}%`, P + fg(col)]);
     };
     bar('5h', LIM.five); bar('sem', LIM.week);
-    if (!LIM.five && !LIM.week) segs.push([' uso: aparece tras el primer mensaje', P + fg(C.gutter)]);
+    if (!LIM.five && !LIM.week) segs.push([tr(' uso: aparece tras el primer mensaje', ' usage: shows after your first message'), P + fg(C.gutter)]);
     return seg(segs, cw, P);
   }
   const room = cw - 4, inp = CH.input.replace(/\n/g, ' ');
@@ -1997,11 +2017,12 @@ const HELP = [
   ['Alt+← · Alt+→', 'Cambiar de pestaña'], ['Alt+1…9', 'Ir a la pestaña 1…9'], ['Alt+V', 'Pegar imagen en el chat'], ['Ctrl+W', 'Cerrar pestaña'], ['Ctrl+B', 'Mostrar / ocultar explorador'],
   ['Ctrl+E', 'Saltar entre explorador, editor y chat'], ['Backspace', 'Explorador: carpeta anterior'], ['/', 'En el chat: comandos de Claude'], ['F1', 'Mostrar / ocultar esta ayuda'], ['Ctrl+Q', 'Salir'],
 ];
+const HELP_EN = {'Ctrl+L':'Talk to Claude / hide chat','Ctrl+P':'Open file by name','Ctrl+N':'New file or folder','Ctrl+O':'Open path or change folder','Ctrl+S':'Save','Ctrl+R':'Run file (in the terminal below)','Ctrl+T':'Command in the terminal below','Ctrl+F · F3':'Find · next','Ctrl+G':'Go to line','Ctrl+Z · Ctrl+Y':'Undo · redo','Ctrl+X · C':'Cut · copy (selection or line)','Ctrl+D':'Duplicate line','Alt+↑ · Alt+↓':'Move line','Shift+flechas':'Select (or drag the mouse)','Ctrl+A':'Select all','Ctrl+K':'Send selection to Claude','Alt+A · Alt+R':'Accept · reject Claude change','Alt+F':'Search the whole project','Alt+T':'Show / hide terminal','Alt+← · Alt+→':'Switch tab','Alt+1…9':'Go to tab 1…9','Alt+V':'Paste image into chat','Ctrl+W':'Close tab','Ctrl+B':'Show / hide explorer','Ctrl+E':'Jump between explorer, editor and chat','Backspace':'Explorer: previous folder','/':'In chat: Claude commands','F1':'Show / hide this help','Ctrl+Q':'Quit'};
 // ─────────────── inicio: sesiones recientes en el panel central ───────────────
 function startLines(ew) {
   const P = R + bg(C.bg), w = Math.min(ew - 4, 84), lines = [];
   lines.push([['◆  C L I   C L A U D E', P + fg(C.accent) + B]], [['v' + VERSION, P + fg(C.dim)]], []);
-  lines.push([['CONTINÚA DONDE TE QUEDASTE'.padEnd(w), P + fg(C.gutter) + B]], []);
+  lines.push([[tr('CONTINÚA DONDE TE QUEDASTE', 'CONTINUE WHERE YOU LEFT OFF').padEnd(w), P + fg(C.gutter) + B]], []);
   S.startHits = {};
   S.start.forEach((it, i) => {
     const on = i === S.startSel && S.focus === 'start';
@@ -2010,10 +2031,10 @@ function startLines(ew) {
     S.startHits[lines.length] = i;
     lines.push([[(on ? '▸ ' : '  ') + n + '  ', st + fg(C.accent) + B], [it.title.slice(0, w - 6).padEnd(w - 5), st + fg(on ? C.hi : C.fg) + B]]);
     S.startHits[lines.length] = i;
-    lines.push([['     ' + `${path.basename(it.cwd) || it.cwd}  ·  ${it.count} ${it.count === 1 ? 'mensaje' : 'mensajes'}  ·  hace ${ago(it.t)}`.slice(0, w - 5).padEnd(w - 5), st + fg(on ? C.accent : C.dim)]]);
+    lines.push([['     ' + `${path.basename(it.cwd) || it.cwd}  ·  ${it.count} ${tr(it.count === 1 ? 'mensaje' : 'mensajes', it.count === 1 ? 'message' : 'messages')}  ·  ${tr('hace ' + ago(it.t), ago(it.t) + ' ago')}`.slice(0, w - 5).padEnd(w - 5), st + fg(on ? C.accent : C.dim)]]);
     lines.push([]);
   });
-  lines.push([['↑↓ elegir · Enter o 1-9 continuar · escribe para una conversación nueva · F1 atajos', P + fg(C.gutter)]]);
+  lines.push([[tr('↑↓ elegir · Enter o 1-9 continuar · escribe para una conversación nueva · F1 atajos', 'arrows choose · Enter or 1-9 continue · type for a new conversation · F1 shortcuts'), P + fg(C.gutter)]]);
   return { lines, w };
 }
 function startKey(str, k) {
@@ -2046,9 +2067,9 @@ function welcomeRow(r, ew, H) {
     [['╭──────────────────────────────╮', P + fg(C.accent)]],
     [['│     ◆  C L I   C L A U D E   │', P + fg(C.accent) + B]],
     [['╰──────────────────────────────╯', P + fg(C.accent)]],
-    [['editor de código ligero para tu terminal  ·  ', P + fg(C.dim)], ['v' + VERSION, P + fg(C.accent) + B]],
+    [[tr('editor de código ligero para tu terminal  ·  ', 'lightweight code editor for your terminal  ·  '), P + fg(C.dim)], ['v' + VERSION, P + fg(C.accent) + B]],
     [],
-    ...HELP.map(([k, d]) => [[k.padStart(16) + '   ', P + fg(C.accent) + B], [d.padEnd(32), P + fg(C.fg)]]),
+    ...HELP.map(([k, d]) => [[k.padStart(16) + '   ', P + fg(C.accent) + B], [tr(d, HELP_EN[k]).padEnd(32), P + fg(C.fg)]]),
   ];
   const top = Math.max(0, Math.floor((H - lines.length) / 2));
   const L = lines[r - top];
@@ -2103,24 +2124,71 @@ const TUTORIAL = [
     '',
     '¡Listo! Presiona Enter para empezar.']],
 ];
+const TUTORIAL_EN = [
+  ['Welcome to CLI Claude', [
+    'A lightweight code editor with Claude inside. The screen has three parts:',
+    '',
+    '  ◧  Explorer (left): the files in your project.',
+    '  ▤  Editor (center): your code, with colors and tabs.',
+    '  ◆  Chat (right): talk to Claude here.',
+    '',
+    'Ctrl+E jumps between the three. Ctrl+L shows or hides the chat.']],
+  ['Ask Claude for things', [
+    'Type in the chat and press Enter:  "make a calculator in HTML"',
+    '',
+    'Claude sees the file you have open, so "fix this" is enough.',
+    'What it edits opens in the center, with a green bar on what changed.',
+    '',
+    '  Alt+V        paste a screenshot',
+    '  Ctrl+K       send it the code you selected',
+    '  @file        mention a file',
+    '  Esc          stop it if it goes the wrong way']],
+  ['Commands and modes', [
+    'Type  /  in the chat to see all commands (↑↓ to browse).',
+    '',
+    'Below the chat is the mode; change it with ⇧Tab:',
+    '  ▸ Manual   edits files, does not run commands',
+    '  ⏵⏵ Auto     decides on its own what is safe',
+    '  ‖ Plan     only proposes, changes nothing',
+    '  ↯ All      does everything without asking (careful)',
+    '',
+    'Next to the mode you see how much of your 5-hour and weekly limit you have used.']],
+  ['You never lose your work', [
+    '  /resume    continue a previous conversation (also shown on open)',
+    '  /rewind    go back files and conversation to an earlier message',
+    '  /compact   summarize a long conversation to spend less',
+    '  /nuevo     start over',
+    '',
+    'And if you close the IDE, everything stays saved.']],
+  ['The rest, when you need it', [
+    '  Ctrl+T     terminal at the bottom, without leaving the IDE',
+    '  Ctrl+P     open a file by name        Alt+F   search the whole project',
+    '  /tema      change colors              /remote-control   continue from your phone',
+    '  /actualizar   when you see ↑ above the chat',
+    '',
+    'F1 shows all shortcuts. /tutorial opens this guide again.',
+    '',
+    'Done! Press Enter to start.']],
+];
+const TUT = () => (LANG === 'en' ? TUTORIAL_EN : TUTORIAL);
 function tutRow(r, ew, H) {
-  const P = R + bg(C.bg), [title, body] = TUTORIAL[S.tut.page], w = Math.min(ew - 4, 84);
-  const dots = TUTORIAL.map((_, i) => i === S.tut.page ? '●' : '○').join(' ');
+  const P = R + bg(C.bg), [title, body] = TUT()[S.tut.page], w = Math.min(ew - 4, 84);
+  const dots = TUT().map((_, i) => i === S.tut.page ? '●' : '○').join(' ');
   const lines = [
-    [[`PASO ${S.tut.page + 1} DE ${TUTORIAL.length}`, P + fg(C.gutter) + B]], [],
+    [[`${tr('PASO', 'STEP')} ${S.tut.page + 1} ${tr('DE', 'OF')} ${TUT().length}`, P + fg(C.gutter) + B]], [],
     [[title, P + fg(C.accent) + B]], [],
     ...body.flatMap(l => { // las líneas largas pasan al siguiente renglón, con la misma sangría
       const ind = (l.match(/^\s*/) || [''])[0], st = P + fg(/^\s{2}\S/.test(l) ? C.fg : C.fg2);
       return l ? wrap(l.trim(), Math.max(20, w - ind.length - 2)).map(x => [[ind + x, st]]) : [[]];
     }), [],
     [[dots, P + fg(C.accent)]], [],
-    [[(S.tut.page ? '← anterior · ' : '') + (S.tut.page < TUTORIAL.length - 1 ? '→ o Enter siguiente' : 'Enter empezar') + ' · Esc saltar', P + fg(C.gutter)]],
+    [[(S.tut.page ? tr('← anterior · ', '← previous · ') : '') + (S.tut.page < TUT().length - 1 ? tr('→ o Enter siguiente', '→ or Enter next') : tr('Enter empezar', 'Enter to start')) + tr(' · Esc saltar', ' · Esc skip'), P + fg(C.gutter)]],
   ];
   const top = Math.max(0, Math.floor((H - lines.length) / 2)), L = lines[r - top];
   return seg(L ? [[' '.repeat(Math.max(0, Math.floor((ew - w) / 2))), P], ...L] : [], ew, P);
 }
 function tutKey(str, k) {
-  const last = TUTORIAL.length - 1;
+  const last = TUT().length - 1;
   if (k.name === 'left' && S.tut.page > 0) S.tut.page--;
   else if (k.name === 'right' || k.name === 'return' || k.name === 'enter' || k.name === 'space') {
     if (S.tut.page < last) S.tut.page++; else endTutorial();
@@ -2165,14 +2233,14 @@ function editorRow(r, ew, H) {
 }
 function statusBar(w) {
   const b = buf();
-  const mode = S.focus === 'chat' ? ' CLAUDE ' : S.focus === 'tree' || !b ? ' EXPLORADOR ' : ' EDITOR ';
+  const mode = S.focus === 'chat' ? ' CLAUDE ' : S.focus === 'tree' || !b ? tr(' EXPLORADOR ', ' EXPLORER ') : ' EDITOR ';
   const segs = [[mode, R + bg(C.accent) + fg(C.dark) + B]];
   let right = '';
   if (b) {
     segs.push([' ' + path.relative(S.root, b.path) + (b.dirty ? ' ●' : '') + ' ', R + bg(C.bar) + fg(C.fg)]);
     const sel = selText(b);
-    if (sel) segs.push([` ${sel.length} caracteres seleccionados · Ctrl+C copiar · Ctrl+K a Claude `, R + bg(C.bar) + fg(C.fn)]);
-    right = `Ln ${b.cy + 1}, Col ${b.cx + 1}  ·  ${b.unit === '\t' ? 'Tabs' : 'Espacios: ' + b.unit.length}  ·  ${b.lang ? b.lang.name : 'Texto'}  ·  ${b.eol === '\r\n' ? 'CRLF' : 'LF'}  ·  UTF-8 `;
+    if (sel) segs.push([tr(` ${sel.length} caracteres seleccionados · Ctrl+C copiar · Ctrl+K a Claude `, ` ${sel.length} characters selected · Ctrl+C copy · Ctrl+K to Claude `), R + bg(C.bar) + fg(C.fn)]);
+    right = `Ln ${b.cy + 1}, Col ${b.cx + 1}  ·  ${b.unit === '\t' ? 'Tabs' : tr('Espacios: ', 'Spaces: ') + b.unit.length}  ·  ${b.lang ? b.lang.name : tr('Texto', 'Text')}  ·  ${b.eol === '\r\n' ? 'CRLF' : 'LF'}  ·  UTF-8 `;
   } else segs.push([' ' + (path.basename(S.root) || S.root) + ' ', R + bg(C.bar) + fg(C.dim)]);
   const gi = S.gitInfo;
   if (gi) right = ` ${gi.branch}${gi.ahead ? ' ↑' + gi.ahead : ''}${gi.behind ? ' ↓' + gi.behind : ''}${gi.host ? ' · ' + gi.host : ''}  ·  ` + right;
@@ -2189,12 +2257,12 @@ function msgBar(w) {
     return seg([[' ' + p.label, P + fg(C.accent) + B], [p.value, P + fg(C.fg)], [p.hint ? '   → ' + p.hint : '', P + fg(C.dim)]], w, P);
   }
   if (S.msg && Date.now() - S.msgAt < 3500) return seg([[' ' + S.msg, P + fg(S.msg.startsWith('✗') ? C.key : C.str)]], w, P);
-  if (S.focus === 'tut') return seg([[' TUTORIAL ', P + fg(C.accent) + B], ['→ siguiente · ← anterior · Esc saltar', P + fg(C.dim)]], w, P);
+  if (S.focus === 'tut') return seg([[' TUTORIAL ', P + fg(C.accent) + B], [tr('→ siguiente · ← anterior · Esc saltar', '→ next · ← previous · Esc skip'), P + fg(C.dim)]], w, P);
   const hints = S.focus === 'start'
-    ? [['↑↓', 'elegir'], ['Enter', 'continuar'], ['1-9', 'directo'], ['escribe', 'conversación nueva'], ['F1', 'atajos'], ['^Q', 'salir']]
+    ? [['↑↓', tr('elegir', 'choose')], ['Enter', tr('continuar', 'continue')], ['1-9', tr('directo', 'direct')], ['escribe', tr('conversación nueva', 'new conversation')], ['F1', tr('atajos', 'shortcuts')], ['^Q', tr('salir', 'quit')]]
     : S.focus === 'chat'
-    ? [['Enter', 'enviar'], ['Esc', CH.proc ? 'detener' : 'volver'], ['↑↓', 'desplazar'], ['^E', 'foco'], ['^L', 'ocultar chat'], ['^Q', 'salir']]
-    : [['^L', 'Claude'], ['^S', 'guardar'], ['^R', 'ejecutar'], ['^T', 'terminal'], ['^P', 'archivo'], ['^F', 'buscar'], ['^E', 'foco'], ['F1', 'ayuda'], ['^Q', 'salir']];
+    ? [['Enter', tr('enviar', 'send')], ['Esc', CH.proc ? tr('detener', 'stop') : tr('volver', 'back')], ['↑↓', tr('desplazar', 'scroll')], ['^E', tr('foco', 'focus')], ['^L', tr('ocultar chat', 'hide chat')], ['^Q', tr('salir', 'quit')]]
+    : [['^L', 'Claude'], ['^S', tr('guardar', 'save')], ['^R', tr('ejecutar', 'run')], ['^T', tr('terminal', 'terminal')], ['^P', tr('archivo', 'file')], ['^F', tr('buscar', 'find')], ['^E', tr('foco', 'focus')], ['F1', tr('ayuda', 'help')], ['^Q', tr('salir', 'quit')]];
   return seg(hints.flatMap(([k, d]) => [[' ' + k + ' ', P + fg(C.accent) + B], [d + '  ', P + fg(C.dim)]]), w, P);
 }
 function render() {

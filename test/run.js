@@ -11,7 +11,7 @@ fs.writeFileSync(path.join(proj, 'src', 'app.js'), Array.from({ length: 80 }, (_
 fs.writeFileSync(path.join(proj, 'README.md'), '# Prueba\n');
 const cfg = path.join(tmp, 'config.json');
 // Las pruebas parten de un IDE ya usado (sin tutorial); la prueba del tutorial lo activa a propósito
-function writeCfg(obj) { fs.writeFileSync(cfg, JSON.stringify({ tutorialDone: true, ...obj })); }
+function writeCfg(obj) { fs.writeFileSync(cfg, JSON.stringify({ lang: 'es', tutorialDone: true, ...obj })); }
 writeCfg({});
 
 let ok = 0, fail = 0;
@@ -71,6 +71,11 @@ test('el orquestador manda lo chico directo y solo orquesta lo grande', () => {
   ];
   const r = JSON.parse(spawnSync(process.execPath, [CLI, '--selftest-route', JSON.stringify(cases.map(c => c[0]))], { encoding: 'utf8' }).stdout);
   cases.forEach(([q, want], i) => assert(r[i] === want, `"${q}" → ${r[i]}, esperaba ${want}`));
+});
+test('con idioma inglés muestra el tutorial en inglés', () => {
+  writeCfg({ lang: 'en', tutorialDone: false });
+  const all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');
+  assert(all.includes('STEP 1 OF 5') && all.includes('Welcome to CLI Claude'), 'no salió en inglés');
 });
 test('la primera vez muestra el tutorial, avanza con → y se cierra con Esc', () => {
   writeCfg({ tutorialDone: false });

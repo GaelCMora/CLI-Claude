@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.9.0
+- **Idioma:** CLI Claude usa el idioma de tu equipo (español o inglés). Cámbialo con `/idioma en` o `/idioma es`; se recuerda. Ya está en inglés: menú de comandos, modos, ayuda de teclas, tutorial, pantalla de inicio, barras y nombres de modelos. Los avisos y errores siguen en español por ahora.
+
 ## 1.8.0
 - **Orquestador (`/orquestar`):** cada modelo hace lo suyo para gastar menos.
   - Las preguntas cortas van a Haiku y las tareas chicas directo a Sonnet, sin pasos de más.
