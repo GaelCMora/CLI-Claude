@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.4.1';
+const VERSION = '1.4.2';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -252,6 +252,11 @@ function dims() {
 // ─────────────────────── chat con Claude ───────────────────────
 const CH = { msgs: [], input: '', proc: null, session: null, status: '', tick: 0, scroll: 0, gotResult: false, mode: 'acceptEdits', model: null, dirs: [], pending: {}, checkpoints: {}, curCp: null, turnStart: {} };
 CH.queue = [];
+{ // modo y modelo elegidos la vez pasada
+  const cfg = loadConfig();
+  if (['acceptEdits', 'auto', 'plan', 'bypassPermissions'].includes(cfg.mode)) CH.mode = cfg.mode;
+  if (typeof cfg.model === 'string') CH.model = cfg.model;
+}
 const MODES = [
   { id: 'acceptEdits', name: 'Manual', icon: '✎', desc: 'edita archivos; no ejecuta comandos', color: () => C.fn },
   { id: 'auto', name: 'Auto', icon: '⏵⏵', desc: 'decide solo: edita y ejecuta lo que es seguro', color: () => C.type },
@@ -301,15 +306,26 @@ function checkUpdate(silent) {
     if (e) { if (!silent) flash('✗ No pude revisar actualizaciones (¿sin internet?)'); return; }
     git(['log', '--format=%s', 'HEAD..@{u}'], (e2, out) => {
       UPD.notes = e2 || !out ? [] : out.split('\n');
-      UPD.available = UPD.notes.length;
+      // También cuenta si la carpeta ya tiene una versión más nueva que la que está abierta
+      UPD.available = UPD.notes.length + (diskVersion() !== VERSION ? 1 : 0);
       if (UPD.available) flash(`⬆ Hay una versión nueva de CLI Claude · escribe /actualizar`);
       else if (!silent) flash('✓ Ya tienes la versión más reciente');
       requestRender();
     });
   });
 }
+function diskVersion() {
+  try { return JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).version; } catch { return VERSION; }
+}
+// Cada minuto: ¿alguien (git pull, otro editor) dejó una versión nueva en la carpeta?
+setInterval(() => { if (diskVersion() !== VERSION && !UPD.available) { UPD.available = 1; requestRender(); } }, 60000).unref();
 function doUpdate() {
   if (UPD.busy) return;
+  if (!UPD.notes.length && diskVersion() !== VERSION) { // ya está descargada: solo recargar
+    const nv = diskVersion();
+    if (CH.proc) { flash(`Se carga la v${nv} en cuanto Claude termine`); const w = setInterval(() => { if (!CH.proc) { clearInterval(w); restartInPlace(`✓ Actualizado de v${VERSION} a v${nv}`); } }, 300); return; }
+    return restartInPlace(`✓ Actualizado de v${VERSION} a v${nv}`);
+  }
   if (!fs.existsSync(path.join(APP_DIR, '.git'))) return flash('Esta copia no se instaló con git · descarga la nueva versión desde GitHub');
   UPD.busy = true; flash('Actualizando CLI Claude…');
   git(['pull', '--ff-only', '--quiet'], (e, out, err) => {
@@ -669,12 +685,12 @@ function sendChat() {
       case '/nuevo': case '/clear': CH.msgs = []; CH.session = null; return flash('Conversación nueva');
       case '/permisos': case '/modo':
         return openPicker('Modo de trabajo', MODES.map(m => ({ title: (m.id === CH.mode ? '● ' : '  ') + m.name, sub: m.desc, m })),
-          x => { CH.mode = x.m.id; S.picker = null; flash(`Modo ${x.m.name}: ${x.m.desc}`); });
+          x => { CH.mode = x.m.id; saveConfig({ mode: CH.mode }); S.picker = null; flash(`Modo ${x.m.name}: ${x.m.desc}`); });
       case '/modelo': case '/model':
-        if (arg) { CH.model = arg; return flash(`Modelo: ${arg}`); }
+        if (arg) { CH.model = arg; saveConfig({ model: arg }); return flash(`Modelo: ${arg}`); }
         return openPicker('Elegir modelo', MODELS.map(([id, name, desc]) => ({
           title: (CH.model === id ? '● ' : '  ') + name, sub: desc, id,
-        })), x => { CH.model = x.id; S.picker = null; flash(`✓ Modelo: ${modelName()}`); });
+        })), x => { CH.model = x.id; saveConfig({ model: x.id }); S.picker = null; flash(`✓ Modelo: ${modelName()}`); });
       case '/add-dir': {
         if (!arg) return flash('Uso: /add-dir E:\\');
         CH.dirs.push(path.resolve(S.root, arg)); return flash(`✓ Ahora puedo trabajar en ${path.resolve(S.root, arg)}`);
@@ -692,7 +708,7 @@ function sendChat() {
         CH.msgs.push({ role: 'tool', text: `CLI Claude v${VERSION} · es la versión que tienes instalada` });
         return checkUpdate(true);
       }
-      case '/actualizar': case '/update': return UPD.available ? doUpdate() : (checkUpdate(false), undefined);
+      case '/actualizar': case '/update': return UPD.available || diskVersion() !== VERSION ? doUpdate() : (checkUpdate(false), undefined);
       case '/resume': case '/continuar': return openResume();
       case '/tema': case '/theme': return openThemes();
       case '/create-theme': case '/crear-tema': return createTheme(arg);
@@ -941,6 +957,7 @@ function chatKey(str, k) {
       if (k.shift) { // ⇧Tab: siguiente modo
         const i = MODES.findIndex(m => m.id === CH.mode);
         CH.mode = MODES[(i + 1) % MODES.length].id;
+        saveConfig({ mode: CH.mode });
         const md = MODES.find(m => m.id === CH.mode);
         return flash(`Modo ${md.name}: ${md.desc}`);
       }

@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.4.2
+- **Arreglado:** el modo (Manual, Auto, Plan o Todo) y el modelo ahora se recuerdan al volver a abrir.
+- **Arreglado:** `/actualizar` también detecta cuando la carpeta ya tiene una versión más nueva que la que está abierta (por ejemplo, después de un `git pull` a mano) y la carga sin cerrar. El aviso ⬆ aparece solo en menos de un minuto.
+
 ## 1.4.1
 - **Arreglado:** con `/remote-control` encendido, los mensajes del IDE fallaban con *"That session is running in the background"*. Ahora el control remoto usa una copia de la conversación, y si el error vuelve a aparecer, el IDE reenvía el mensaje en una copia sin mostrar el error.
 
