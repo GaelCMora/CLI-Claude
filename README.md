@@ -96,7 +96,7 @@ Presiona la tecla **Windows**, escribe **CLI Claude** y Enter, igual que con cmd
 
 ### Actualizar
 
-CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás **⬆ /actualizar** arriba del chat:
+CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás **↑ /actualizar** arriba del chat:
 
 - **Se aplica al momento, sin cerrar:** escribe `/actualizar` y CLI Claude descarga la versión nueva y se reinicia solo en un instante. Conserva tus pestañas, el cursor, los cambios sin guardar y la conversación con Claude. Si Claude está trabajando, espera a que termine para no cortarlo.
 - **Para confirmar:** la versión siempre aparece arriba a la izquierda (`◆ CLI Claude v1.3.0`), y también puedes usar `/version`.
@@ -147,7 +147,7 @@ Claude edita los archivos directo y una barra verde marca las líneas que cambi�
 
 `Ctrl+T` abre un panel abajo del editor para correr comandos (`npm run dev`, `git status`…) sin salir del IDE, y `Ctrl+R` ejecuta ahí el archivo abierto. `Alt+T` muestra u oculta el panel y `Ctrl+C` detiene el comando. Para programas que te piden escribir algo (interactivos), usa `/claude` o tu terminal normal.
 
-**¿Se te ocurrió otra cosa mientras trabaja?** Escríbela y presiona Enter: queda **en cola (⏳)** y se envía sola en cuanto termine.
+**¿Se te ocurrió otra cosa mientras trabaja?** Escríbela y presiona Enter: queda **en cola (◷)** y se envía sola en cuanto termine.
 
 Claude sabe qué archivo tienes abierto y en qué línea está tu cursor, así que basta con decir *"arregla esto"*.
 
@@ -157,10 +157,10 @@ Cambia de modo con **⇧Tab** en el chat o con `/modo`. El modo activo se ve aba
 
 | Modo | Claude puede |
 |---|---|
-| **✎ Manual** (el inicial) | Leer, crear y editar archivos. No ejecuta comandos. |
+| **▸ Manual** (el inicial) | Leer, crear y editar archivos. No ejecuta comandos. |
 | **⏵⏵ Auto** | Decide solo: edita y ejecuta lo que es seguro. |
-| **⏸ Plan** | Solo analiza y te propone un plan, sin cambiar nada. Ideal antes de un cambio grande. |
-| **⚡ Todo** | Edita y ejecuta cualquier comando sin preguntar. Úsalo solo en proyectos en los que confíes. |
+| **‖ Plan** | Solo analiza y te propone un plan, sin cambiar nada. Ideal antes de un cambio grande. |
+| **↯ Todo** | Edita y ejecuta cualquier comando sin preguntar. Úsalo solo en proyectos en los que confíes. |
 
 ### Barra de uso
 

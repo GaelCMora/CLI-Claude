@@ -415,10 +415,10 @@ CH.queue = []; CH.attach = [];
   if (typeof cfg.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,99}$/.test(cfg.model)) CH.model = cfg.model;
 }
 const MODES = [
-  { id: 'acceptEdits', name: 'Manual', icon: '✎', desc: 'edita archivos; no ejecuta comandos', color: () => C.fn },
+  { id: 'acceptEdits', name: 'Manual', icon: '▸', desc: 'edita archivos; no ejecuta comandos', color: () => C.fn },
   { id: 'auto', name: 'Auto', icon: '⏵⏵', desc: 'decide solo: edita y ejecuta lo que es seguro', color: () => C.type },
-  { id: 'plan', name: 'Plan', icon: '⏸', desc: 'solo analiza y propone un plan, sin cambiar nada', color: () => C.kw },
-  { id: 'bypassPermissions', name: 'Todo', icon: '⚡', desc: 'edita y ejecuta cualquier cosa sin preguntar (cuidado)', color: () => C.key },
+  { id: 'plan', name: 'Plan', icon: '‖', desc: 'solo analiza y propone un plan, sin cambiar nada', color: () => C.kw },
+  { id: 'bypassPermissions', name: 'Todo', icon: '↯', desc: 'edita y ejecuta cualquier cosa sin preguntar (cuidado)', color: () => C.key },
 ];
 // ═══════════ orquestador: Haiku busca · el IDE explora · Opus planea · Sonnet ejecuta ═══════════
 // El ahorro sale de tres cosas:
@@ -576,7 +576,7 @@ function checkUpdate(silent) {
       UPD.notes = e2 || !out ? [] : out.split('\n');
       // También cuenta si la carpeta ya tiene una versión más nueva que la que está abierta
       UPD.available = UPD.notes.length + (diskVersion() !== VERSION ? 1 : 0);
-      if (UPD.available) flash(`⬆ Hay una versión nueva de CLI Claude · escribe /actualizar`);
+      if (UPD.available) flash(`↑ Hay una versión nueva de CLI Claude · escribe /actualizar`);
       else if (!silent) flash('✓ Ya tienes la versión más reciente');
       requestRender();
     });
@@ -665,7 +665,7 @@ function setRoot(dir, push) {
   if (push && dir !== S.root) S.hist.push(S.root);
   S.root = dir; S.expanded.clear(); S.tsel = 0; S.tscroll = 0; S.files = null; S.sidebar = true;
   buildTree();
-  flash(`📁 ${dir}${S.hist.length ? '  · Backspace en el explorador para volver' : ''}`);
+  flash(`› ${dir}${S.hist.length ? '  · Backspace en el explorador para volver' : ''}`);
 }
 function goBack() { if (S.hist.length) setRoot(S.hist.pop(), false); else flash('No hay carpeta anterior'); }
 function followProject(p, isWrite) {
@@ -1255,7 +1255,7 @@ function chatLines(width) {
     return head.concat(rows.slice(start, start + body), [[' ↑↓ elegir · Enter abrir · Esc cancelar', P + fg(C.gutter)]]);
   }
   if (!CH.msgs.length) {
-    rows.push(['', P], [' Hola 👋 Soy Claude.', P + fg(C.accent) + B], ['', P]);
+    rows.push(['', P], [' Hola, soy Claude.', P + fg(C.accent) + B], ['', P]);
     for (const l of wrap('Pídeme lo que quieras sobre tu proyecto: explicar código, arreglar errores, crear archivos o refactorizar. Veo el archivo que tienes abierto.', tw)) rows.push([' ' + l, P + fg(C.fg)]);
     rows.push(['', P], [' /resume    seguir un proyecto anterior', P + fg(C.dim)], [' /nuevo     conversación nueva', P + fg(C.dim)], [' /          ver todos los comandos', P + fg(C.dim)]);
     return rows.concat(paletteRows(width));
@@ -1302,10 +1302,10 @@ function chatLines(width) {
     const time = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
     const toks = Math.round(TURN.out + TURN.est);
     if (CH.tick % 35 === 0 && CH.tick) TURN.word = WORDS[Math.floor(Math.random() * WORDS.length)];
-    rows.push(['', P], ['  ' + '✻✶✳✢·✢✳✶'[CH.tick % 8] + ' ' + (CH.status ? CH.status[0].toUpperCase() + CH.status.slice(1) : TURN.word) + '…', P + fg(C.accent) + B]);
+    rows.push(['', P], ['  ' + '✻✶✽✢·✢✽✶'[CH.tick % 8] + ' ' + (CH.status ? CH.status[0].toUpperCase() + CH.status.slice(1) : TURN.word) + '…', P + fg(C.accent) + B]);
     rows.push([`    ${time} · ↓ ${fmtK(toks)} tokens · Esc para detener`, P + fg(C.dim)]);
   }
-  for (const q of CH.queue) wrap(q, tw - 4).forEach((l, i) => rows.push([(i ? '      ' : '  ⏳ ') + l, P + fg(C.gutter)]));
+  for (const q of CH.queue) wrap(q, tw - 4).forEach((l, i) => rows.push([(i ? '      ' : '  ◷ ') + l, P + fg(C.gutter)]));
   return rows.concat(paletteRows(width));
 }
 function paletteMatches() {
@@ -1339,7 +1339,7 @@ function chatRow(r, cw, H, lines) {
   const P = R + bg(C.panel);
   if (r === 0) {
     const focus = S.focus === 'chat';
-    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '⬆ /actualizar ' : '', P + fg(C.str) + B], [RC.id ? '● remoto ' : RC.state ? '○ remoto… ' : '', P + fg(C.str) + B], [ORCH.on ? '◈ orquestado ' : `· ${modelName()}`, P + fg(ORCH.on ? C.kw : C.dim)]], cw, P);
+    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '↑ /actualizar ' : '', P + fg(C.str) + B], [RC.id ? '● remoto ' : RC.state ? '○ remoto… ' : '', P + fg(C.str) + B], [ORCH.on ? '◈ orquestado ' : `· ${modelName()}`, P + fg(ORCH.on ? C.kw : C.dim)]], cw, P);
   }
   const body = H - 3;
   if (r <= body) {
@@ -2080,10 +2080,10 @@ const TUTORIAL = [
     'Escribe  /  en el chat y verás todos los comandos (↑↓ para recorrerlos).',
     '',
     'Abajo del chat está el modo; cámbialo con ⇧Tab:',
-    '  ✎ Manual   edita archivos, no ejecuta comandos',
+    '  ▸ Manual   edita archivos, no ejecuta comandos',
     '  ⏵⏵ Auto     decide solo lo que es seguro',
-    '  ⏸ Plan     solo propone, no cambia nada',
-    '  ⚡ Todo     hace todo sin preguntar (cuidado)',
+    '  ‖ Plan     solo propone, no cambia nada',
+    '  ↯ Todo     hace todo sin preguntar (cuidado)',
     '',
     'Junto al modo ves cuánto llevas de tu límite de 5 horas y semanal.']],
   ['Nunca pierdes tu trabajo', [
@@ -2097,7 +2097,7 @@ const TUTORIAL = [
     '  Ctrl+T     terminal abajo, sin salir del IDE',
     '  Ctrl+P     abrir un archivo por nombre        Alt+F   buscar en todo el proyecto',
     '  /tema      cambiar colores                     /remote-control   seguir desde el celular',
-    '  /actualizar   cuando veas ⬆ arriba del chat',
+    '  /actualizar   cuando veas ↑ arriba del chat',
     '',
     'F1 muestra todos los atajos. /tutorial vuelve a abrir esta guía.',
     '',
