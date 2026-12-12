@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.9.2';
+const VERSION = '1.10.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -549,7 +549,7 @@ const WORDSL = () => (LANG === 'en' ? WORDS_EN : WORDS_ES);
 const TURN = { start: 0, out: 0, base: 0, est: 0, word: 'Pensando' };
 const LIM = { five: null, week: null };
 const CMDS = [
-  ['/nuevo', 'Conversación nueva', "New conversation"], ['/idioma', 'Cambiar el idioma (español o English)', "Change language (Español or English)"], ['/permisos', 'Elegir modo de trabajo y permisos', "Choose work mode and permissions"],
+  ['/nuevo', 'Conversación nueva', "New conversation"], ['/movil', 'Controlar CLI Claude desde el celular (misma WiFi)', "Control CLI Claude from your phone (same WiFi)"], ['/movil-off', 'Apagar el acceso desde el celular', "Turn off phone access"], ['/idioma', 'Cambiar el idioma (español o English)', "Change language (Español or English)"], ['/permisos', 'Elegir modo de trabajo y permisos', "Choose work mode and permissions"],
   ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)', "Choose model (Opus, Sonnet, Haiku)"], ['/orquestar', 'Haiku busca, Opus planea, Sonnet ejecuta (ahorra tokens)', "Haiku searches, Opus plans, Sonnet executes (saves tokens)"], ['/add-dir', 'Darme acceso a otra carpeta', "Give me access to another folder"],
   ['/proyecto', 'Abrir una carpeta en el explorador', "Open a folder in the explorer"], ['/volver', 'Regresar a la carpeta anterior', "Go back to the previous folder"],
   ['/rewind', 'Regresar código y conversación a un mensaje anterior', "Go back code and conversation to an earlier message"], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude', "Check and install the new CLI Claude version"],
@@ -1034,6 +1034,138 @@ function onClaudeEvent(e) {
     if (den.length) CH.msgs.push({ role: 'error', text: `Sin permiso para: ${[...new Set(den)].join(', ')} · escribe /permisos para dejarme ejecutar comandos` });
   }
 }
+// ─────────────── /movil: el mismo chat desde el celular (misma red WiFi) ───────────────
+// Servidor HTTP chico dentro de este mismo proceso. Solo está encendido después de escribir /movil.
+// Entra con una clave de 6 dígitos de un solo uso que vence en 5 minutos; después usa una cookie de sesión.
+// Desde el celular no se pueden correr comandos con / (esos se quedan en la computadora).
+const MOVIL = { server: null, code: null, codeExp: 0, sessions: new Map(), retried: false };
+const MOVIL_PAGE = `<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CLI Claude</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0f1421;color:#d6d6ce;font:16px system-ui,-apple-system,sans-serif}
+body{display:flex;flex-direction:column}
+header{padding:12px 14px;background:#1a2134;color:#6eaaff;font-weight:700;display:flex;justify-content:space-between;gap:8px}
+header span{color:#687080;font-weight:400;font-size:14px}
+#log{flex:1;overflow:auto;padding:12px 14px;-webkit-overflow-scrolling:touch}
+.m{margin:0 0 14px;white-space:pre-wrap;word-wrap:break-word;line-height:1.45}
+.user{color:#6eaaff}
+.tool,.tip{color:#687080;font-size:14px}
+.error{color:#ff7b72}
+form{display:flex;gap:8px;padding:10px;padding-bottom:calc(10px + env(safe-area-inset-bottom));background:#1a2134}
+textarea{flex:1;resize:none;border:0;border-radius:10px;padding:10px;background:#0f1421;color:#d6d6ce;font:inherit;height:48px}
+button{border:0;border-radius:10px;padding:0 16px;background:#6eaaff;color:#0f1421;font:inherit;font-weight:700}
+button.stop{background:#ff7b72}
+#login{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px}
+#login p{color:#687080;text-align:center;margin:0}
+#code{font:inherit;font-size:32px;letter-spacing:8px;width:220px;text-align:center;padding:10px;border-radius:10px;border:0;background:#1a2134;color:#d6d6ce}
+#err{color:#ff7b72;min-height:20px}
+[hidden]{display:none!important}
+</style></head>
+<body>
+<div id="login">
+<p>Escribe la clave que muestra CLI Claude en tu computadora (vence en 5 minutos).</p>
+<input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+<button id="go">Entrar</button>
+<div id="err"></div>
+</div>
+<div id="app" hidden style="display:flex;flex-direction:column;flex:1">
+<header><span>CLI Claude</span><span id="st"></span></header>
+<div id="log"></div>
+<form id="f"><textarea id="t" placeholder="Escribe a Claude..." enterkeyhint="send"></textarea><button type="submit">Enviar</button><button type="button" class="stop" id="stop">Parar</button></form>
+</div>
+<script>
+var $=function(i){return document.getElementById(i)};
+var lastSig='';
+function api(p,b){return fetch(p,{method:b?'POST':'GET',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):null}).then(function(r){return r.json().catch(function(){return {}}).then(function(j){return {ok:r.ok,status:r.status,j:j}})})}
+function showLogin(){$('app').hidden=true;$('login').hidden=false}
+function showApp(){$('login').hidden=true;$('app').hidden=false}
+function poll(){api('/api/state').then(function(r){
+  if(r.status===401){showLogin();return}
+  showApp();
+  var s=r.j;
+  $('st').textContent=s.busy?(s.status||'trabajando'):(s.project+' · '+s.model);
+  var sig=JSON.stringify(s.msgs);
+  if(sig!==lastSig){lastSig=sig;var log=$('log');log.textContent='';
+    s.msgs.forEach(function(m){var d=document.createElement('div');d.className='m '+m.role;d.textContent=m.role==='user'?'Tú: '+m.text:m.text;log.appendChild(d)});
+    log.scrollTop=log.scrollHeight}
+}).catch(function(){$('st').textContent='sin conexión'})}
+$('go').onclick=function(){api('/api/login',{code:$('code').value.trim()}).then(function(r){if(r.ok){$('err').textContent='';lastSig='';poll()}else{$('err').textContent=r.j.error||'Clave incorrecta'}})};
+$('code').onkeydown=function(e){if(e.key==='Enter')$('go').onclick()};
+$('f').onsubmit=function(e){e.preventDefault();var t=$('t').value.trim();if(!t)return;$('t').value='';api('/api/send',{text:t}).then(function(r){if(!r.ok)alert(r.j.error||'No se pudo enviar');poll()})};
+$('stop').onclick=function(){api('/api/stop',{}).then(poll)};
+setInterval(poll,1200);poll();
+</script></body></html>`;
+function movilIPs() {
+  const out = [];
+  for (const list of Object.values(require('os').networkInterfaces())) for (const i of list || []) if (i.family === 'IPv4' && !i.internal) out.push(i.address);
+  return out;
+}
+function movilState() {
+  const msgs = CH.msgs.filter(m => !m.priv && /^(user|assistant|tool|error|tip|plan)$/.test(m.role)).slice(-80).map(m => ({ role: m.role, text: String(m.text || '') }));
+  return { busy: !!CH.proc, status: CH.status || (CH.proc ? tr('Claude está respondiendo', 'Claude is responding') : ''), msgs,
+    model: modelName(), project: path.basename(S.root) || S.root };
+}
+function movilBody(req, reply, cb) {
+  let d = '';
+  req.on('data', c => { d += c; if (d.length > 65536) { reply(413, { error: 'Demasiado grande' }); req.destroy(); } });
+  req.on('end', () => { let j = {}; try { j = JSON.parse(d || '{}'); } catch {} cb(j); });
+}
+function movilHandle(req, res) {
+  const crypto = require('crypto');
+  const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(obj)); };
+  const url = req.url.split('?')[0];
+  if (req.method === 'GET' && url === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); return res.end(MOVIL_PAGE); }
+  if (req.method === 'POST' && url === '/api/login') return movilBody(req, reply, body => {
+    const code = String(body.code || '');
+    const good = !!MOVIL.code && Date.now() < MOVIL.codeExp && code.length === MOVIL.code.length
+      && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(MOVIL.code));
+    if (!good) return reply(401, { error: tr('Clave incorrecta o vencida. Escribe /movil en la computadora para una nueva.', 'Wrong or expired code. Type /movil on the computer for a new one.') });
+    const sid = crypto.randomBytes(32).toString('hex');
+    MOVIL.sessions.set(sid, Date.now()); MOVIL.code = null;
+    res.setHeader('Set-Cookie', 'cli_sid=' + sid + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400');
+    reply(200, { ok: true });
+  });
+  const m = /(?:^|;\s*)cli_sid=([a-f0-9]{64})/.exec(req.headers.cookie || '');
+  if (!(m && MOVIL.sessions.has(m[1]))) return reply(401, { error: tr('Necesitas la clave que muestra CLI Claude', 'You need the code shown by CLI Claude') });
+  if (req.method === 'GET' && url === '/api/state') return reply(200, movilState());
+  if (req.method === 'POST' && url === '/api/send') return movilBody(req, reply, body => {
+    const text = String(body.text || '').trim();
+    if (!text) return reply(400, { error: tr('Mensaje vacío', 'Empty message') });
+    if (text.length > 8000) return reply(400, { error: tr('Mensaje demasiado largo', 'Message too long') });
+    if (text.startsWith('/')) return reply(400, { error: tr('Los comandos con / se escriben en la computadora', 'Commands starting with / are typed on the computer') });
+    const keep = CH.input; CH.input = text; sendChat(); CH.input = keep; requestRender();
+    reply(200, { ok: true });
+  });
+  if (req.method === 'POST' && url === '/api/stop') { cancelChat(); requestRender(); return reply(200, { ok: true }); }
+  reply(404, { error: 'No existe' });
+}
+function movilStart() {
+  // CLI_CLAUDE_MOVIL_CODE: solo para probar la clave sin leerla de la pantalla
+  MOVIL.code = /^\d{6}$/.test(process.env.CLI_CLAUDE_MOVIL_CODE || '') ? process.env.CLI_CLAUDE_MOVIL_CODE : String(require('crypto').randomInt(100000, 1000000));
+  MOVIL.codeExp = Date.now() + 5 * 60 * 1000;
+  const show = () => {
+    const port = MOVIL.server.address().port;
+    const urls = movilIPs().map(ip => 'http://' + ip + ':' + port).join('  o  ') || tr('no encontré una red WiFi o LAN', 'no WiFi or LAN network found');
+    CH.msgs.push({ role: 'tip', text: tr('Desde tu celular (misma WiFi) abre: ', 'From your phone (same WiFi) open: ') + urls });
+    CH.msgs.push({ role: 'tip', priv: true, text: tr('Clave: ', 'Code: ') + MOVIL.code + tr(' (vence en 5 minutos; cada /movil genera una nueva)', ' (expires in 5 minutes; each /movil makes a new one)') }); // priv: no se manda al celular
+    requestRender();
+  };
+  if (MOVIL.server && MOVIL.server.listening) return show();
+  MOVIL.server = require('http').createServer(movilHandle);
+  MOVIL.server.once('listening', show);
+  MOVIL.server.on('error', e => {
+    if (e.code === 'EADDRINUSE' && !MOVIL.retried) { MOVIL.retried = true; MOVIL.server.listen(0, '0.0.0.0'); return; } // 8765 ocupado: otro puerto libre
+    MOVIL.server = null; flash(tr('✗ No pude abrir el acceso desde el celular: ', '✗ Could not open phone access: ') + e.message);
+  });
+  MOVIL.server.listen(8765, '0.0.0.0');
+}
+function movilStop() {
+  if (MOVIL.server) { try { MOVIL.server.close(); } catch {} }
+  MOVIL.server = null; MOVIL.code = null; MOVIL.sessions.clear();
+  flash(tr('Acceso desde el celular apagado', 'Phone access turned off'));
+}
 function sendChat() {
   const text = CH.input.trim();
   if (ORCH.pending && !CH.proc) { // hay un plan de Opus esperando: Enter lo ejecuta, texto = ajustes
@@ -1110,6 +1242,8 @@ function sendChat() {
         return openPicker(tr('Idioma', 'Language'), [['es', 'Español', 'Interfaz en español'], ['en', 'English', 'Interface in English']]
           .map(([code, title, sub]) => ({ title: (LANG === code ? '● ' : '  ') + title, sub, code })), x => apply(x.code));
       }
+      case '/movil': case '/celular': return movilStart();
+      case '/movil-off': return movilStop();
       case '/tutorial': case '/ayuda': S.tut = { page: 0, back: 'chat' }; S.focus = 'tut'; return;
       // Comandos que Claude Code sabe correr sin pantalla: se quedan dentro del IDE
       case '/compact':
@@ -2813,6 +2947,7 @@ if (SNAPSHOT) {
   const size = (process.env.CLI_CLAUDE_SIZE || '').split('x').map(Number);
   if (size[0]) { process.stdout.columns = size[0]; process.stdout.rows = size[1]; }
   if (process.env.CLI_CLAUDE_FOCUS) S.focus = process.env.CLI_CLAUDE_FOCUS;
+  if (process.env.CLI_CLAUDE_MOVIL) movilStart();
   if (process.env.CLI_CLAUDE_INPUT) CH.input = process.env.CLI_CLAUDE_INPUT;
   if (process.env.CLI_CLAUDE_PICKER === 'resume') openResume();
   if (process.env.CLI_CLAUDE_PICKER === 'model') { CH.input = '/modelo'; sendChat(); }

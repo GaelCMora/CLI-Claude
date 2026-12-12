@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.10.0
+- **`/movil`: el mismo chat desde el celular.** Escribe `/movil`, abre la dirección que aparece en tu celular (misma WiFi) y escribe la clave de 6 dígitos. Ves la conversación y escribes a Claude, y `Parar` detiene la respuesta. `/movil-off` lo apaga. La clave vence en 5 minutos y sirve una sola vez. Los comandos con `/` se escriben en la computadora.
+
 ## 1.9.2
 - **Arreglado:** el IDE se cerraba al empezar a esperar la respuesta de Claude (error `WORDS is not defined`).
 

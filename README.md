@@ -94,6 +94,16 @@ cli-claude --install-menu
 
 Presiona la tecla **Windows**, escribe **CLI Claude** y Enter, igual que con cmd. Puedes anclarlo a Inicio o a la barra de tareas con clic derecho. En Linux aparece en tu menú de aplicaciones. Para quitarlo: `cli-claude --uninstall-menu`.
 
+### Desde el celular: `/movil`
+
+Escribe `/movil` en CLI Claude. Aparece una dirección (por ejemplo `http://192.168.0.14:8765`) y una clave de 6 dígitos. En tu celular, conectado a la misma WiFi, abre la dirección, escribe la clave y ya puedes hablar con Claude desde ahí. Es la misma conversación: lo que escribes en un lado aparece en el otro.
+
+- La clave vence en 5 minutos y se usa una sola vez. Cada `/movil` genera una nueva.
+- Solo funciona en la red local (tu WiFi). No se abre nada a internet.
+- Los comandos con `/` se escriben en la computadora.
+- `/movil-off` lo apaga. Al cerrar CLI Claude también se apaga.
+- Windows puede preguntarte si permites el acceso: acéptalo solo en redes privadas.
+
 ### Idioma
 
 CLI Claude usa el idioma de tu equipo: español o inglés. Para cambiarlo escribe `/idioma en` o `/idioma es`, o `/idioma` para elegirlo con las flechas. Se recuerda para la próxima vez.
