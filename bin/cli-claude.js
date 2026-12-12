@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.3';
+const VERSION = '1.6.4';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -142,7 +142,9 @@ Significado: bg fondo del editor; panel fondo de paneles laterales; bar barras s
 fg texto principal; fg2 texto secundario; hi texto resaltado; dim y gutter textos tenues; accent color principal de la interfaz; dark texto que va encima de accent;
 kw palabras clave; str cadenas; num números; com comentarios; fn funciones; type tipos; key errores y claves JSON; sel selección; selF selección con foco; match resultado de búsqueda.
 Valores enteros 0-255. Cuida que el texto contraste bien con su fondo.`;
-  const p = claudeSpawn(['-p', '--model', 'haiku', '--output-format', 'json'], { cwd: require('os').tmpdir(), detached: !IS_WIN });
+  // Llamada aparte y rápida (Haiku) solo para generar los colores. --no-session-persistence: no se guarda
+  // como conversación, así no ensucia /resume ni se mezcla con tu chat.
+  const p = claudeSpawn(['-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence'], { cwd: require('os').tmpdir(), detached: !IS_WIN });
   let out = '';
   p.stdout.setEncoding('utf8');
   p.stdin.end(prompt);

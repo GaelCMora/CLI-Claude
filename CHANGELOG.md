@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.6.4
+- **`/create-theme` ya no deja conversaciones sueltas:** la llamada que genera los colores no se guarda, así que no aparece en `/resume`.
+
 ## 1.6.3
 - **CLI Claude en el menú de Windows Terminal:** `cli-claude --install-terminal` lo agrega con su ícono, junto a PowerShell; `--uninstall-terminal` lo quita. No modifica tu configuración.
 
