@@ -54,8 +54,21 @@ test('no menciona marcas de otros editores', () => {
   }
 });
 test('dibuja la pantalla de bienvenida', () => {
+  fs.writeFileSync(cfg, JSON.stringify({ startScreen: false }));
   const rows = screen({ CLI_CLAUDE_FOCUS: 'tree' });
+  fs.writeFileSync(cfg, '{}');
   assert(rows.join('\n').includes('C L I   C L A U D E'), 'no aparece el logo');
+});
+test('al abrir muestra las sesiones recientes (si hay)', () => {
+  // HOME falso con una conversación de ejemplo, para no depender de las conversaciones reales
+  const home = path.join(tmp, 'home'), pdir = path.join(home, '.claude', 'projects', 'demo');
+  fs.mkdirSync(pdir, { recursive: true });
+  // la carpeta de la conversación no debe estar en la temporal (esas se ocultan a propósito)
+  const fakeCwd = path.join(os.homedir(), 'proyecto-de-ejemplo-cli-claude');
+  fs.writeFileSync(path.join(pdir, 'a1b2c3.jsonl'), JSON.stringify({ type: 'user', cwd: fakeCwd, sessionId: 'a1b2c3', message: { role: 'user', content: 'Arma una calculadora de prueba' } }) + '\n');
+  const all = screen({ USERPROFILE: home, HOME: home, CLI_CLAUDE_FOCUS: '' }).join('\n');
+  assert(all.includes('CONTINÚA DONDE TE QUEDASTE'), 'no aparece el panel de inicio');
+  assert(all.includes('Arma una calculadora de prueba'), 'no aparece la sesión reciente');
 });
 test('abre un archivo con acentos y números de línea', () => {
   const rows = screen({ CLI_CLAUDE_OPEN: 'src/app.js', CLI_CLAUDE_FOCUS: 'editor' });

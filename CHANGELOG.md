@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.6.5
+- **Inicio con tus sesiones recientes:** al abrir CLI Claude, el panel central muestra las últimas 7 conversaciones. ↑↓ y Enter (o 1-9) para continuar; empieza a escribir para una nueva. Se desactiva con `"startScreen": false` en `~/.cli-claude.json`.
+- **Sin avisos de revisión:** Claude cambia los archivos directo, sin el aviso "Alt+A aceptar / Alt+R rechazar". Si algo no te gusta, `/rewind` o `/rechazar` siguen disponibles.
+- `/resume` y el inicio ya no muestran conversaciones de la carpeta temporal (temas viejos de `/create-theme`, pruebas).
+
 ## 1.6.4
 - **`/create-theme` ya no deja conversaciones sueltas:** la llamada que genera los colores no se guarda, así que no aparece en `/resume`.
 

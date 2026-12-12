@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.4';
+const VERSION = '1.6.5';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -558,6 +558,8 @@ function listSessions() {
       if (t) { count++; if (!first) first = clean(t); last = clean(t); }
     }
     if (!cwd || !first) continue;
+    // Conversaciones en la carpeta temporal (temas de /create-theme viejos, pruebas): no son proyectos tuyos
+    if (isInside(path.resolve(cwd), path.resolve(require('os').tmpdir())) || /^Diseña un tema de colores para un editor/.test(first)) continue;
     const key = cwd + '|' + first; // las copias de /rewind comparten inicio: muestra solo la más reciente
     if (seen.has(key)) continue;
     seen.add(key);
@@ -922,6 +924,7 @@ function sendChat() {
   CH.lastText = text;
   const body = rest || (imgs.length ? 'Mira la imagen adjunta.' : text);
   CH.msgs.push({ role: 'user', text: body });
+  S.start = null; // ya empezó una conversación: el inicio deja de mostrar las sesiones
   const b = buf();
   const ctx = `[IDE: proyecto abierto en el explorador "${S.root}"` + (b ? `, archivo abierto "${b.path}", cursor en la línea ${b.cy + 1}${b.dirty ? ', con cambios sin guardar' : ''}` : '') + ']\n'
     + (imgs.length ? `[El usuario adjuntó ${imgs.length} imagen(es). Ábrelas con la herramienta Read antes de responder: ${imgs.map(f => '"' + f + '"').join(', ')}]\n` : '')
@@ -1572,6 +1575,7 @@ function onKey(str, k) {
   if (name === 'escape') {
     if (S.picker) { const P = S.picker; S.picker = null; if (P.onCancel) P.onCancel(); return; }
     if (S.focus === 'chat' && CH.proc) return cancelChat();
+    if (S.focus === 'start') { S.focus = 'chat'; return; }
     if (S.focus === 'chat' || S.focus === 'term') { S.focus = b ? 'editor' : 'tree'; return; }
     if (b && b.anchor) { b.anchor = null; return; }
     S.help = false; S.match = null; return;
@@ -1589,6 +1593,7 @@ function onKey(str, k) {
   }
   if (S.focus === 'chat') return chatKey(str, k);
   if (S.focus === 'term') return termKey(str, k);
+  if (S.focus === 'start') { if (S.start && S.start.length) return startKey(str, k); S.focus = 'chat'; }
   if (S.bufs.length && ((k.meta && (name === 'left' || name === 'right')) || (k.ctrl && (name === 'pageup' || name === 'pagedown')))) {
     const d = name === 'left' || name === 'pageup' ? -1 : 1;
     S.cur = (S.cur + d + S.bufs.length) % S.bufs.length; S.match = null; S.focus = 'editor';
@@ -1777,8 +1782,51 @@ const HELP = [
   ['Alt+← · Alt+→', 'Cambiar de pestaña'], ['Alt+1…9', 'Ir a la pestaña 1…9'], ['Alt+V', 'Pegar imagen en el chat'], ['Ctrl+W', 'Cerrar pestaña'], ['Ctrl+B', 'Mostrar / ocultar explorador'],
   ['Ctrl+E', 'Saltar entre explorador, editor y chat'], ['Backspace', 'Explorador: carpeta anterior'], ['/', 'En el chat: comandos de Claude'], ['F1', 'Mostrar / ocultar esta ayuda'], ['Ctrl+Q', 'Salir'],
 ];
+// ─────────────── inicio: sesiones recientes en el panel central ───────────────
+function startLines(ew) {
+  const P = R + bg(C.bg), w = Math.min(ew - 4, 84), lines = [];
+  lines.push([['◆  C L I   C L A U D E', P + fg(C.accent) + B]], [['v' + VERSION, P + fg(C.dim)]], []);
+  lines.push([['CONTINÚA DONDE TE QUEDASTE'.padEnd(w), P + fg(C.gutter) + B]], []);
+  S.startHits = {};
+  S.start.forEach((it, i) => {
+    const on = i === S.startSel && S.focus === 'start';
+    const st = R + bg(on ? C.selF : C.bg);
+    const n = i < 9 ? `${i + 1}` : ' ';
+    S.startHits[lines.length] = i;
+    lines.push([[(on ? '▸ ' : '  ') + n + '  ', st + fg(C.accent) + B], [it.title.slice(0, w - 6).padEnd(w - 5), st + fg(on ? C.hi : C.fg) + B]]);
+    S.startHits[lines.length] = i;
+    lines.push([['     ' + `${path.basename(it.cwd) || it.cwd}  ·  ${it.count} ${it.count === 1 ? 'mensaje' : 'mensajes'}  ·  hace ${ago(it.t)}`.slice(0, w - 5).padEnd(w - 5), st + fg(on ? C.accent : C.dim)]]);
+    lines.push([]);
+  });
+  lines.push([['↑↓ elegir · Enter o 1-9 continuar · escribe para una conversación nueva · F1 atajos', P + fg(C.gutter)]]);
+  return { lines, w };
+}
+function startKey(str, k) {
+  const n = S.start.length;
+  switch (k.name) {
+    case 'up': S.startSel = (S.startSel - 1 + n) % n; return;
+    case 'down': S.startSel = (S.startSel + 1) % n; return;
+    case 'return': case 'enter': return pickStart(S.startSel);
+    case 'escape': S.focus = 'chat'; return;
+  }
+  if (/^[1-9]$/.test(str || '') && +str <= n) return pickStart(+str - 1);
+  if (isPrintable(str, k)) { S.focus = 'chat'; CH.input += str; } // escribir = conversación nueva
+}
+function pickStart(i) {
+  const it = S.start[i];
+  S.start = null; S.focus = 'chat';
+  if (it) pickSession(it);
+}
 function welcomeRow(r, ew, H) {
   const P = R + bg(C.bg);
+  if (S.start && S.start.length && !S.help) {
+    const { lines, w } = startLines(ew);
+    const top = Math.max(0, Math.floor((H - lines.length) / 2));
+    S.startTop = top;
+    const L = lines[r - top];
+    const pad = ' '.repeat(Math.max(0, Math.floor((ew - w) / 2)));
+    return seg(L ? [[pad, P], ...L] : [], ew, P);
+  }
   const lines = [
     [['╭──────────────────────────────╮', P + fg(C.accent)]],
     [['│     ◆  C L I   C L A U D E   │', P + fg(C.accent) + B]],
@@ -1831,7 +1879,6 @@ function statusBar(w) {
   let right = '';
   if (b) {
     segs.push([' ' + path.relative(S.root, b.path) + (b.dirty ? ' ●' : '') + ' ', R + bg(C.bar) + fg(C.fg)]);
-    if (REVIEW.has(b.path)) segs.push([' ✎ Cambio de Claude · Alt+A aceptar · Alt+R rechazar ', R + bg(C.str) + fg(C.dark) + B]);
     const sel = selText(b);
     if (sel) segs.push([` ${sel.length} caracteres seleccionados · Ctrl+C copiar · Ctrl+K a Claude `, R + bg(C.bar) + fg(C.fn)]);
     right = `Ln ${b.cy + 1}, Col ${b.cx + 1}  ·  ${b.unit === '\t' ? 'Tabs' : 'Espacios: ' + b.unit.length}  ·  ${b.lang ? b.lang.name : 'Texto'}  ·  ${b.eol === '\r\n' ? 'CRLF' : 'LF'}  ·  UTF-8 `;
@@ -1851,7 +1898,9 @@ function msgBar(w) {
     return seg([[' ' + p.label, P + fg(C.accent) + B], [p.value, P + fg(C.fg)], [p.hint ? '   → ' + p.hint : '', P + fg(C.dim)]], w, P);
   }
   if (S.msg && Date.now() - S.msgAt < 3500) return seg([[' ' + S.msg, P + fg(S.msg.startsWith('✗') ? C.key : C.str)]], w, P);
-  const hints = S.focus === 'chat'
+  const hints = S.focus === 'start'
+    ? [['↑↓', 'elegir'], ['Enter', 'continuar'], ['1-9', 'directo'], ['escribe', 'conversación nueva'], ['F1', 'atajos'], ['^Q', 'salir']]
+    : S.focus === 'chat'
     ? [['Enter', 'enviar'], ['Esc', CH.proc ? 'detener' : 'volver'], ['↑↓', 'desplazar'], ['^E', 'foco'], ['^L', 'ocultar chat'], ['^Q', 'salir']]
     : [['^L', 'Claude'], ['^S', 'guardar'], ['^R', 'ejecutar'], ['^T', 'terminal'], ['^P', 'archivo'], ['^F', 'buscar'], ['^E', 'foco'], ['F1', 'ayuda'], ['^Q', 'salir']];
   return seg(hints.flatMap(([k, d]) => [[' ' + k + ' ', P + fg(C.accent) + B], [d + '  ', P + fg(C.dim)]]), w, P);
@@ -2198,7 +2247,8 @@ function collectReview() {
     if (!REVIEW.has(p)) REVIEW.set(p, before);
     changed.push(p);
   }
-  if (changed.length) CH.msgs.push({ role: 'tip', text: `Claude cambió ${changed.length} archivo(s): ${changed.map(p => path.basename(p)).join(', ')}. En cada archivo: Alt+A acepta · Alt+R rechaza. /revisar los lista, /aceptar o /rechazar todos.` });
+  // Sin avisos: Claude hace los cambios directo. Si alguno no te gusta: /rewind, /rechazar o Alt+R en el archivo.
+  return changed;
 }
 function acceptChange(p) {
   REVIEW.delete(p);
@@ -2321,6 +2371,9 @@ function onMouse(btn, x, y, release) {
     if (r === 0) { if (S.hist.length) goBack(); return requestRender(); }
     const idx = S.tscroll + r - 1, it = S.tree[idx];
     if (it) { S.tsel = idx; if (it.isDir) toggleDir(it.p); else openFile(it.p); }
+  } else if (pane === 'editor' && !buf() && S.start && S.start.length && !S.help) { // clic en una sesión del inicio
+    const i = S.startHits && S.startHits[r - (S.startTop || 0)];
+    if (i !== undefined) { if (S.focus === 'start' && S.startSel === i) return pickStart(i); S.startSel = i; S.focus = 'start'; }
   } else if (pane === 'editor') {
     const b = buf();
     if (!b || S.help) { S.focus = b ? 'editor' : S.focus; return requestRender(); }
@@ -2348,6 +2401,12 @@ if (fs.existsSync(target) && fs.statSync(target).isDirectory()) { S.root = targe
 else { S.root = path.dirname(target); buildTree(); openFile(target); reveal(target); }
 S.home = S.root;
 S.focus = 'chat';
+// Al abrir sin un archivo: sesiones recientes en el panel central
+if (!buf() && !process.env.CLI_CLAUDE_RESTORE && loadConfig().startScreen !== false) {
+  try { S.start = listSessions().slice(0, 7); } catch { S.start = []; }
+  S.startSel = 0;
+  if (S.start.length) S.focus = 'start';
+}
 restoreState();
 
 if (SNAPSHOT) {

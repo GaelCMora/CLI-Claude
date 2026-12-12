@@ -105,7 +105,7 @@ CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás *
 
 ## Cómo se usa
 
-Al abrirlo, el cursor está en el chat. Escribe lo que necesitas y presiona **Enter**:
+Al abrirlo, el panel central muestra **tus conversaciones recientes**: con ↑↓ y Enter (o el número 1-9) sigues donde te quedaste, con la carpeta del proyecto ya abierta. Si prefieres empezar de cero, solo escribe lo que necesitas y presiona **Enter**:
 
 ```
 ❯ crea una calculadora en HTML con botones y estilos bonitos
@@ -125,13 +125,13 @@ Mientras trabaja vas viendo:
 
 **¿Quieres que vea un pedazo de código?** Selecciónalo en el editor y presiona **`Ctrl+K`**: se agrega como `[app.js:10-20]`. También puedes escribir **`@`** y el nombre de un archivo, con autocompletado.
 
-### Revisar lo que cambió Claude
+### Si un cambio de Claude no te gusta
 
-Cuando Claude termina, ves qué archivos cambió. En cada uno, una barra verde marca las líneas nuevas y abajo aparece **✎ Cambio de Claude**:
+Claude edita los archivos directo y una barra verde marca las líneas que cambió. Para deshacer:
 
-- **`Alt+A`** acepta el cambio.
-- **`Alt+R`** lo rechaza: el archivo vuelve a como estaba.
-- **`/revisar`** lista todos los archivos cambiados; **`/aceptar`** y **`/rechazar`** actúan sobre todos a la vez.
+- **`/rewind`** regresa archivos y conversación a un mensaje anterior.
+- **`/rechazar`** deshace todos los cambios de la última respuesta; **`Alt+R`** solo los del archivo abierto.
+- **`/revisar`** lista los archivos que cambió.
 
 ### Terminal integrada
 
