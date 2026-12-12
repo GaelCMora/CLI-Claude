@@ -113,6 +113,8 @@ Mientras trabaja vas viendo:
 - **El explorador**, que se cambia solo cuando crea un proyecto nuevo. Presiona `Backspace` en el explorador o escribe `/volver` para regresar a la carpeta anterior.
 - **Al terminar:** cuántos tokens gastó y qué tan grande va la conversación.
 
+**¿Quieres mostrarle algo?** Copia una captura (`Win+Shift+S` en Windows) y presiona **`Alt+V`** en el chat, o arrastra un archivo de imagen a la terminal. Abajo verás **▣ 1 imagen**; escribe tu mensaje y Claude la verá.
+
 **¿Se te ocurrió otra cosa mientras trabaja?** Escríbela y presiona Enter: queda **en cola (⏳)** y se envía sola en cuanto termine.
 
 Claude sabe qué archivo tienes abierto y en qué línea está tu cursor, así que basta con decir *"arregla esto"*.
@@ -170,7 +172,7 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 
 ### Seguir donde te quedaste: `/resume`
 
-Tus conversaciones anteriores aparecen agrupadas por fecha (Hoy, Ayer, Esta semana…). En cada una ves el proyecto, cuántos mensajes tiene y el último que enviaste. **Escribe para buscar**, elige con las flechas y presiona `Enter`: se carga el historial y se abre la carpeta del proyecto.
+Tus conversaciones anteriores aparecen agrupadas por fecha (Hoy, Ayer, Esta semana…). En cada una ves el proyecto, cuántos mensajes tiene y el último que enviaste. **Escribe para buscar**, elige con las flechas y presiona `Enter`: se carga el historial y se abre la carpeta del proyecto. Aunque la conversación haya empezado en `E:\`, el explorador va directo a la carpeta donde trabajó Claude, por ejemplo `E:\Calculator widget`.
 
 <img src="docs/resume.svg" alt="Selector de /resume con conversaciones agrupadas por fecha y un buscador" width="100%">
 
@@ -198,7 +200,7 @@ Los temas creados se guardan en `~/.cli-claude.json`, en `customThemes`. Puedes 
 La RAM de CLI Claude se ve siempre en la esquina inferior derecha. Mientras Claude responde, el proceso `claude` usa su propia memoria aparte y se cierra al terminar cada respuesta.
 
 **Y además:**
-- **Mouse:** clic en archivos, pestañas y código, y rueda para desplazar. Para seleccionar texto con el mouse, mantén `Shift` presionado.
+- **Mouse:** clic en archivos, pestañas y código. La rueda desplaza el archivo sin mover el cursor, como en VS Code. Para seleccionar texto con el mouse, mantén `Shift` presionado.
 - **Git:** los archivos modificados se ven en amarillo (`M`), los nuevos en verde (`U`) y los borrados en rojo (`D`).
 - **Archivos grandes:** los colores de sintaxis se guardan en caché, así que el editor no se traba.
 
@@ -217,6 +219,7 @@ La RAM de CLI Claude se ve siempre en la esquina inferior derecha. Mientras Clau
 | `Ctrl+Z` · `Ctrl+Y` | Deshacer · rehacer | `Ctrl+D` | Duplicar línea |
 | `Ctrl+X` · `C` · `V` | Cortar · copiar · pegar línea | `Alt+↑` · `Alt+↓` | Mover línea |
 | `Alt+←` · `Alt+→` | Cambiar de pestaña | `Ctrl+W` | Cerrar pestaña |
+| `Alt+1…9` | Ir a la pestaña 1…9 | `Alt+V` | Pegar imagen en el chat |
 | `Ctrl+R` | Ejecutar el archivo abierto | `Ctrl+T` | Correr un comando de terminal |
 | `Esc` | Detener a Claude mientras responde | `F1` | Ver la ayuda |
 | `Ctrl+Q` | Salir | | |

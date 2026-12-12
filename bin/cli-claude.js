@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.4.2';
+const VERSION = '1.5.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -109,7 +109,7 @@ Significado: bg fondo del editor; panel fondo de paneles laterales; bar barras s
 fg texto principal; fg2 texto secundario; hi texto resaltado; dim y gutter textos tenues; accent color principal de la interfaz; dark texto que va encima de accent;
 kw palabras clave; str cadenas; num números; com comentarios; fn funciones; type tipos; key errores y claves JSON; sel selección; selF selección con foco; match resultado de búsqueda.
 Valores enteros 0-255. Cuida que el texto contraste bien con su fondo.`;
-  const p = spawn('claude', ['-p', '--model', 'haiku', '--output-format', 'json'], { cwd: require('os').tmpdir(), shell: true, windowsHide: true });
+  const p = spawn('claude', ['-p', '--model', 'haiku', '--output-format', 'json'], { cwd: require('os').tmpdir(), shell: true, windowsHide: true, detached: !IS_WIN });
   let out = '';
   p.stdout.setEncoding('utf8');
   p.stdin.end(prompt);
@@ -251,7 +251,7 @@ function dims() {
 
 // ─────────────────────── chat con Claude ───────────────────────
 const CH = { msgs: [], input: '', proc: null, session: null, status: '', tick: 0, scroll: 0, gotResult: false, mode: 'acceptEdits', model: null, dirs: [], pending: {}, checkpoints: {}, curCp: null, turnStart: {} };
-CH.queue = [];
+CH.queue = []; CH.attach = [];
 { // modo y modelo elegidos la vez pasada
   const cfg = loadConfig();
   if (['acceptEdits', 'auto', 'plan', 'bypassPermissions'].includes(cfg.mode)) CH.mode = cfg.mode;
@@ -274,7 +274,7 @@ const CMDS = [
   ['/rewind', 'Regresar código y conversación a un mensaje anterior'], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude'],
   ['/version', 'Ver qué versión de CLI Claude tienes abierta'], ['/tema', 'Cambiar los colores (con vista previa)'],
   ['/remote-control', 'Seguir desde el celular o la web (sin salir del IDE)'], ['/remote-off', 'Apagar el control remoto'],
-  ['/modo', 'Manual, Auto, Plan o Todo (también ⇧Tab)'], ['/create-theme', 'Describe un tema y Claude lo crea'],
+  ['/modo', 'Manual, Auto, Plan o Todo (también ⇧Tab)'], ['/imagen', 'Adjuntar la imagen del portapapeles (también Alt+V)'], ['/create-theme', 'Describe un tema y Claude lo crea'],
   ['/skills', 'Ver y usar tus skills'], ['/consejos', 'Tokens gastados y cómo gastar menos'], ['/rendimiento', 'RAM y CPU que usa CLI Claude'], ['/claude', 'Abrir Claude Code completo aquí'],
   ['/resume', 'Seguir una conversación o proyecto anterior'], ['/compact', 'Resumir la conversación'], ['/init', 'Crear CLAUDE.md del proyecto'],
   ['/review', 'Revisar cambios'], ['/mcp', 'Conectores MCP'], ['/agents', 'Agentes'], ['/hooks', 'Hooks'], ['/memory', 'Memoria'],
@@ -583,8 +583,42 @@ function pickSession(it) {
   S.picker = null; CH.checkpoints = {};
   CH.session = it.id; CH.scroll = 0;
   CH.msgs = loadHistory(it.file);
-  CH.msgs.push({ role: 'tool', text: `Conversación retomada · ${it.cwd}` });
-  if (fs.existsSync(it.cwd)) { S.home = it.cwd; if (it.cwd !== S.root) setRoot(it.cwd, true); }
+  if (fs.existsSync(it.cwd)) {
+    S.home = it.cwd; // la conversación sigue corriendo desde su carpeta original
+    const proj = projectOfSession(it.file, it.cwd);
+    if (proj !== S.root) setRoot(proj, true);
+    CH.msgs.push({ role: 'tool', text: `Conversación retomada · proyecto ${path.basename(proj) || proj}` });
+  } else CH.msgs.push({ role: 'tool', text: `Conversación retomada · la carpeta ${it.cwd} ya no existe` });
+}
+// ¿En qué carpeta trabajó Claude en esa conversación? Cuenta los archivos que leyó y editó
+// (los más recientes pesan más) y devuelve la carpeta de proyecto, no el disco completo.
+function projectOfSession(file, cwd) {
+  const score = new Map();
+  let n = 0;
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line.includes('tool_use')) continue;
+      let j; try { j = JSON.parse(line); } catch { continue; }
+      const c = j.message && j.message.content;
+      if (!Array.isArray(c)) continue;
+      for (const x of c) {
+        const fp = x.type === 'tool_use' && x.input && (x.input.file_path || x.input.path);
+        if (!fp || !/^(Write|Edit|MultiEdit|Read|NotebookEdit)$/.test(x.name)) continue;
+        const abs = path.resolve(cwd, fp);
+        let proj;
+        if (isInside(abs, cwd)) {
+          const rel = path.relative(cwd, abs);
+          proj = rel.includes(path.sep) ? path.join(cwd, rel.split(path.sep)[0]) : cwd;
+        } else if (x.name === 'Read') continue; // leer algo de afuera (una imagen, un ejemplo) no lo vuelve el proyecto
+        else proj = path.dirname(abs);
+        n++;
+        score.set(proj, (score.get(proj) || 0) + 1 + n * 0.1);
+      }
+    }
+  } catch {}
+  let best = cwd, top = 0;
+  for (const [p, s] of score) if (s > top && fs.existsSync(p)) { best = p; top = s; }
+  return best;
 }
 function openFullClaude(text, extra = [], banner) {
   leaveScreen();
@@ -711,6 +745,7 @@ function sendChat() {
       case '/actualizar': case '/update': return UPD.available || diskVersion() !== VERSION ? doUpdate() : (checkUpdate(false), undefined);
       case '/resume': case '/continuar': return openResume();
       case '/tema': case '/theme': return openThemes();
+      case '/imagen': case '/image': return pasteImage();
       case '/create-theme': case '/crear-tema': return createTheme(arg);
       case '/rewind': case '/regresar': return openRewind();
       case '/remote-control': case '/remoto': case '/rc': return startRemote(arg);
@@ -726,23 +761,32 @@ function sendChat() {
   }
   for (const x of S.bufs) x.marks = null;
   CH.turnStart = {}; TOK.lastPromptLen = text.length; TOK.usedTools = false;
-  CH.msgs.push({ role: 'user', text });
-  CH.lastText = text;
+  // imágenes: las pegadas con Alt+V y las rutas arrastradas a la terminal
+  const { found, rest } = takeImagePaths(text);
+  const imgs = [...new Set([...CH.attach, ...found])];
+  CH.lastText = text; CH.lastAttach = CH.attach; CH.attach = [];
+  const body = rest || (imgs.length ? 'Mira la imagen adjunta.' : text);
+  CH.msgs.push({ role: 'user', text: body + (imgs.length ? `\n📎 ${imgs.map(f => path.basename(f)).join(', ')}` : '') });
   const b = buf();
-  const ctx = `[IDE: proyecto abierto en el explorador "${S.root}"` + (b ? `, archivo abierto "${b.path}", cursor en la línea ${b.cy + 1}${b.dirty ? ', con cambios sin guardar' : ''}` : '') + ']\n\n';
+  const ctx = `[IDE: proyecto abierto en el explorador "${S.root}"` + (b ? `, archivo abierto "${b.path}", cursor en la línea ${b.cy + 1}${b.dirty ? ', con cambios sin guardar' : ''}` : '') + ']\n'
+    + (imgs.length ? `[El usuario adjuntó ${imgs.length} imagen(es). Ábrelas con la herramienta Read antes de responder: ${imgs.map(f => '"' + f + '"').join(', ')}]\n` : '') + '\n';
+  const sent = ctx + body;
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', CH.mode];
+  for (const d of new Set(imgs.map(f => path.dirname(f)))) if (!isInside(d, S.home)) args.push('--add-dir', quote(d));
   if (CH.session) args.push('--resume', CH.session);
   if (CH.session && CH.forkNext) args.push('--fork-session'); // la sesión está ocupada en otro lado: seguir en una copia
   CH.forkNext = false;
   if (CH.model) args.push('--model', CH.model);
   for (const d of extraDirs()) args.push('--add-dir', quote(d));
   let p;
+  // detached solo fuera de Windows (grupo de procesos propio para poder detenerlo entero).
+  // En Windows, detached deja a claude sin consola y termina con código 1.
   try { p = spawn('claude', args, { cwd: S.home, shell: true, windowsHide: true, detached: !IS_WIN }); }
   catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
   CH.proc = p; CH.status = ''; CH.gotResult = false;
   Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDS[Math.floor(Math.random() * WORDS.length)] });
-  CH.curCp = CH.checkpoints[ctx + text] = {};
-  p.stdin.end(ctx + text);
+  CH.curCp = CH.checkpoints[sent] = {};
+  p.stdin.end(sent);
   p.stdout.setEncoding('utf8');
   let acc = '', err = '';
   p.stdout.on('data', d => {
@@ -767,7 +811,7 @@ function sendChat() {
       const u = CH.msgs.map(m => m.role).lastIndexOf('user');
       if (u >= 0) CH.msgs.splice(u, 1);
       CH.msgs.push({ role: 'tool', text: 'Esta conversación está abierta en el control remoto · sigo aquí en una copia con todo el historial' });
-      CH.retried = true; CH.forkNext = true; CH.input = CH.lastText;
+      CH.retried = true; CH.forkNext = true; CH.input = CH.lastText; CH.attach = CH.lastAttach || [];
       setTimeout(() => { sendChat(); CH.retried = false; requestRender(); }, 50);
       return requestRender();
     }
@@ -925,6 +969,7 @@ function chatRow(r, cw, H, lines) {
       const col = pct >= 85 ? C.key : pct >= 60 ? C.type : C.str;
       segs.push([' ' + lbl + ' ', P + fg(C.dim)], ['▰'.repeat(n), P + fg(col)], ['▱'.repeat(10 - n), P + fg(C.guide)], [` ${pct}%`, P + fg(col)]);
     };
+    if (CH.attach.length) segs.push([` ▣ ${CH.attach.length} ${CH.attach.length === 1 ? 'imagen' : 'imágenes'} `, P + fg(C.fn) + B]);
     bar('5h', LIM.five); bar('sem', LIM.week);
     if (!LIM.five && !LIM.week) segs.push([' uso: aparece tras el primer mensaje', P + fg(C.gutter)]);
     return seg(segs, cw, P);
@@ -1191,6 +1236,7 @@ function ensureVisible(b) {
   const { H, ew } = dims(), { tw } = edGeom(b, ew);
   b.cy = clamp(b.cy, 0, b.lines.length - 1);
   b.cx = clamp(b.cx, 0, b.lines[b.cy].length);
+  if (b.free) return; // el usuario está desplazando con la rueda: no regresar la vista al cursor
   if (b.cy < b.sy) b.sy = b.cy;
   if (b.cy >= b.sy + H) b.sy = b.cy - H + 1;
   const vx = vcol(b.lines[b.cy], b.cx);
@@ -1269,7 +1315,8 @@ function onKey(str, k) {
   const b = buf();
 
   if (k.ctrl && !k.meta && name && name.length === 1) {
-    if (S.focus === 'chat' && 'zydcxv'.includes(name)) return;
+    if (S.focus === 'chat' && name === 'v') return pasteImage(); // si la terminal deja pasar Ctrl+V (portapapeles sin texto)
+    if (S.focus === 'chat' && 'zydcx'.includes(name)) return;
     switch (name) {
       case 'q':
         if (S.bufs.some(x => x.dirty) && !S.quitArmed) { S.quitArmed = true; return flash('Hay cambios sin guardar · Ctrl+Q otra vez para salir'); }
@@ -1331,6 +1378,13 @@ function onKey(str, k) {
     if (S.focus === 'chat' && CH.proc) return cancelChat();
     if (S.focus === 'chat') { S.focus = b ? 'editor' : 'tree'; return; }
     S.help = false; S.match = null; return;
+  }
+  if (b) b.free = false; // cualquier tecla regresa la vista al cursor
+  if (k.meta && name === 'v') return pasteImage(); // Alt+V: pegar imagen del portapapeles
+  if (k.meta && /^[1-9]$/.test(name || '')) { // Alt+1…9: ir a esa pestaña
+    const i = +name - 1;
+    if (S.bufs[i]) { S.cur = i; S.focus = 'editor'; S.match = null; S.help = false; }
+    return;
   }
   if (S.focus === 'chat') return chatKey(str, k);
   if (S.bufs.length && ((k.meta && (name === 'left' || name === 'right')) || (k.ctrl && (name === 'pageup' || name === 'pagedown')))) {
@@ -1467,7 +1521,7 @@ const HELP = [
   ['Ctrl+S', 'Guardar'], ['Ctrl+R', 'Ejecutar archivo actual'], ['Ctrl+T', 'Correr un comando de terminal'],
   ['Ctrl+F · F3', 'Buscar · siguiente'], ['Ctrl+G', 'Ir a línea'], ['Ctrl+Z · Ctrl+Y', 'Deshacer · rehacer'],
   ['Ctrl+X · C · V', 'Cortar · copiar · pegar línea'], ['Ctrl+D', 'Duplicar línea'], ['Alt+↑ · Alt+↓', 'Mover línea'],
-  ['Alt+← · Alt+→', 'Cambiar de pestaña'], ['Ctrl+W', 'Cerrar pestaña'], ['Ctrl+B', 'Mostrar / ocultar explorador'],
+  ['Alt+← · Alt+→', 'Cambiar de pestaña'], ['Alt+1…9', 'Ir a la pestaña 1…9'], ['Alt+V', 'Pegar imagen en el chat'], ['Ctrl+W', 'Cerrar pestaña'], ['Ctrl+B', 'Mostrar / ocultar explorador'],
   ['Ctrl+E', 'Saltar entre explorador, editor y chat'], ['Backspace', 'Explorador: carpeta anterior'], ['/', 'En el chat: comandos de Claude'], ['F1', 'Mostrar / ocultar esta ayuda'], ['Ctrl+Q', 'Salir'],
 ];
 function welcomeRow(r, ew, H) {
@@ -1549,7 +1603,8 @@ function render() {
   if (S.tsel >= S.tscroll + rows) S.tscroll = S.tsel - rows + 1;
   const clines = cw ? chatLines(cw) : [];
   CH.scroll = clamp(CH.scroll, 0, Math.max(0, clines.length - (H - 3)));
-  let o = '\x1b[?25l\x1b[1;1H' + tabBar(w);
+  // ?2026h…?2026l: la terminal pinta el cuadro completo de una vez (sin parpadeo del cursor ni restos a medio dibujar)
+  let o = '\x1b[?2026h\x1b[?25l\x1b[1;1H' + tabBar(w);
   for (let r = 0; r < H; r++) {
     o += `\x1b[${r + 2};1H`;
     if (S.sidebar) o += sideRow(r, sw) + bg(C.panel) + fg(C.border) + '│';
@@ -1560,20 +1615,57 @@ function render() {
   if (S.prompt) o += `\x1b[${h};${Math.min(w, S.prompt.label.length + S.prompt.value.length + 2)}H\x1b[?25h`;
   else if (cw && S.focus === 'chat') {
     o += `\x1b[${H + 1};${ex + ew + 2 + 3 + Math.min(CH.input.length, cw - 4)}H\x1b[?25h`;
-  } else if (b && S.focus === 'editor' && !S.help) {
+  } else if (b && S.focus === 'editor' && !S.help && b.cy >= b.sy && b.cy < b.sy + H) {
     const { gw } = edGeom(b, ew);
     o += `\x1b[${b.cy - b.sy + 2};${ex + gw + vcol(b.lines[b.cy], b.cx) - b.sx + 1}H\x1b[?25h`;
   }
-  process.stdout.write(o);
+  process.stdout.write(o + '\x1b[?2026l');
 }
 let renderQueued = false;
 function requestRender() { if (!renderQueued) { renderQueued = true; setImmediate(render); } }
+
+// ═══════════════════════ imágenes ═══════════════════════
+// Alt+V pega una imagen del portapapeles; arrastrar un archivo de imagen a la terminal también funciona.
+const IMG_DIR = path.join(require('os').tmpdir(), 'cli-claude-img');
+const IMG_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+function pasteImage() {
+  try { fs.mkdirSync(IMG_DIR, { recursive: true }); } catch {}
+  const file = path.join(IMG_DIR, `imagen-${Date.now()}.png`);
+  let ok = false;
+  try {
+    if (IS_WIN) {
+      const ps = `Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('${file.replace(/'/g, "''")}', [Drawing.Imaging.ImageFormat]::Png); 'ok' }`;
+      ok = /ok/.test(spawnSync('powershell', ['-NoProfile', '-STA', '-Command', ps], { encoding: 'utf8', windowsHide: true, timeout: 10000 }).stdout || '');
+    } else if (process.platform === 'darwin') {
+      const r = spawnSync('osascript', ['-e', `try\nset d to the clipboard as «class PNGf»\nset f to open for access POSIX file "${file}" with write permission\nwrite d to f\nclose access f\nreturn "ok"\nend try`], { encoding: 'utf8', timeout: 10000 });
+      ok = /ok/.test(r.stdout || '');
+    } else {
+      for (const [cmd, args] of [['wl-paste', ['-t', 'image/png']], ['xclip', ['-selection', 'clipboard', '-t', 'image/png', '-o']]]) {
+        const r = spawnSync(cmd, args, { timeout: 10000, maxBuffer: 64 << 20 });
+        if (r.status === 0 && r.stdout && r.stdout.length > 100) { fs.writeFileSync(file, r.stdout); ok = true; break; }
+      }
+    }
+  } catch {}
+  if (!ok || !fs.existsSync(file)) return flash(IS_WIN || process.platform === 'darwin' ? 'No hay una imagen en el portapapeles · copia una captura (Win+Shift+S) y vuelve a Alt+V' : 'No hay imagen en el portapapeles (o falta wl-paste / xclip)');
+  CH.attach.push(file);
+  S.chat = true; S.focus = 'chat';
+  flash(`📎 Imagen adjunta (${CH.attach.length}) · escribe tu mensaje y Enter`);
+}
+function takeImagePaths(text) { // rutas de imágenes arrastradas a la terminal → adjuntos
+  const found = [];
+  const rest = text.replace(/"([^"]+)"|'([^']+)'|(\S+)/g, (m, a, b, c) => {
+    const p = (a || b || c || '').replace(/^file:\/\//, '');
+    if (IMG_RE.test(p) && fs.existsSync(p)) { found.push(path.resolve(p)); return ''; }
+    return m;
+  }).replace(/\s+/g, ' ').trim();
+  return { found, rest };
+}
 
 // ═══════════════════════ control remoto en segundo plano ═══════════════════════
 // Usa `claude --bg --remote-control`: la sesión corre aparte y tú sigues en el IDE.
 const RC = { id: null, url: '', state: '' };
 function runClaude(args, cb) {
-  const p = spawn('claude', args, { cwd: S.home, shell: true, windowsHide: true });
+  const p = spawn('claude', args, { cwd: S.home, shell: true, windowsHide: true, detached: !IS_WIN });
   let out = '';
   p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
@@ -1776,6 +1868,13 @@ function markChanges(p) {
 }
 
 // ═══════════════════════ mouse ═══════════════════════
+// Separa las secuencias SGR del mouse (ESC[<b;x;yM) del resto del teclado.
+function splitMouse(s) {
+  s = s.replace(/\x1b\[<(\d+);(\d+);(\d+)([mM])/g, (_, b, x, y, t) => { try { onMouse(+b, +x, +y, t === 'm'); } catch {} return ''; });
+  const cut = s.lastIndexOf('\x1b[<'); // secuencia partida entre dos lecturas
+  if (cut >= 0 && !/[mM]/.test(s.slice(cut))) return { text: s.slice(0, cut), pend: s.slice(cut) };
+  return { text: s, pend: '' };
+}
 function onMouse(btn, x, y, release) {
   if (release || S.waitKey) return;
   const { H, sw, ex, ew, cw } = dims();
@@ -1784,7 +1883,10 @@ function onMouse(btn, x, y, release) {
     const d = (btn & 1) ? 3 : -3;
     if (pane === 'chat') CH.scroll = Math.max(0, CH.scroll - d);
     else if (pane === 'tree') S.tsel = clamp(S.tsel + d, 0, Math.max(0, S.tree.length - 1));
-    else { const b = buf(); if (b) { b.sy = clamp(b.sy + d, 0, Math.max(0, b.lines.length - 1)); b.cy = clamp(b.cy + d, 0, b.lines.length - 1); b.cx = Math.min(b.want, b.lines[b.cy].length); } }
+    else { // como en VS Code: la rueda mueve la vista, no el cursor
+      const b = buf();
+      if (b) { b.sy = clamp(b.sy + d, 0, Math.max(0, b.lines.length - H)); b.free = true; }
+    }
     return requestRender();
   }
   if ((btn & 3) !== 0) return; // solo clic izquierdo
@@ -1830,8 +1932,10 @@ if (SNAPSHOT) {
   if (process.env.CLI_CLAUDE_INPUT) CH.input = process.env.CLI_CLAUDE_INPUT;
   if (process.env.CLI_CLAUDE_PICKER === 'resume') openResume();
   if (process.env.CLI_CLAUDE_PICKER === 'model') { CH.input = '/modelo'; sendChat(); }
-  if (process.env.CLI_CLAUDE_RESUME) { openResume(); if (S.picker) { console.log('sesiones:', S.picker.items.length); pickSession(S.picker.items[0]); console.log('mensajes cargados:', CH.msgs.length, '· carpeta ok:', S.root === S.picker?.items?.[0]?.cwd || fs.existsSync(S.root)); process.exit(0); } }
+  if (process.env.CLI_CLAUDE_RESUME) { openResume(); if (S.picker) { console.log('sesiones:', S.picker.items.length); const q = (process.env.CLI_CLAUDE_RESUME_Q || '').toLowerCase(); pickSession((S.picker.items.find(x => (x.title + x.sub).toLowerCase().includes(q)) || S.picker.items[0]).it); console.log('mensajes cargados:', CH.msgs.length, '· carpeta de la sesión:', S.home, '→ explorador:', S.root); process.exit(0); } }
   if (process.env.CLI_CLAUDE_OPEN) { const p = path.resolve(S.root, process.env.CLI_CLAUDE_OPEN); reveal(p); openFile(p); if (process.env.CLI_CLAUDE_FOCUS) S.focus = process.env.CLI_CLAUDE_FOCUS; }
+  if (process.env.CLI_CLAUDE_OPEN2) { for (const f of process.env.CLI_CLAUDE_OPEN2.split(',')) openFile(path.resolve(S.root, f)); }
+  if (process.env.CLI_CLAUDE_MOUSE) { render(); splitMouse(process.env.CLI_CLAUDE_MOUSE.replace(/\\e/g, '\x1b')); }
   if (process.env.CLI_CLAUDE_ASK) {
     CH.input = process.env.CLI_CLAUDE_ASK; sendChat();
     const t = setInterval(() => { if (!CH.proc && !S.themeBusy) { clearInterval(t);
@@ -1847,11 +1951,9 @@ const keys = new PassThrough();
 let pend = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => {
-  let s = pend + d; pend = '';
-  s = s.replace(/\x1b\[<(\d+);(\d+);(\d+)([mM])/g, (_, b, x, y, t) => { try { onMouse(+b, +x, +y, t === 'm'); } catch {} return ''; });
-  const cut = s.lastIndexOf('\x1b[<'); // secuencia de mouse partida entre dos lecturas
-  if (cut >= 0 && !/[mM]/.test(s.slice(cut))) { pend = s.slice(cut); s = s.slice(0, cut); }
-  if (s) keys.write(s);
+  const r = splitMouse(pend + d);
+  pend = r.pend;
+  if (r.text) keys.write(r.text);
 });
 readline.emitKeypressEvents(keys, { escapeCodeTimeout: 50 });
 process.stdin.setRawMode(true);

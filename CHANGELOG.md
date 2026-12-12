@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.5.0
+- **Imágenes:** `Alt+V` (o `/imagen`) pega una imagen o captura del portapapeles en el chat, y también puedes arrastrar un archivo de imagen a la terminal. Claude la ve y responde sobre ella.
+- **Sin parpadeo:** la pantalla se dibuja de una sola vez y el cursor ya no parpadea mientras Claude trabaja.
+- **Rueda del mouse como en VS Code:** desplaza el archivo sin mover el cursor; cualquier tecla te regresa a donde estabas.
+- **`Alt+1…9`** salta directo a una pestaña.
+- **`/resume` abre la carpeta del proyecto:** si la conversación empezó en un disco o carpeta grande, el explorador va directo a la carpeta donde trabajó Claude.
+
 ## 1.4.2
 - **Arreglado:** el modo (Manual, Auto, Plan o Todo) y el modelo ahora se recuerdan al volver a abrir.
 - **Arreglado:** `/actualizar` también detecta cuando la carpeta ya tiene una versión más nueva que la que está abierta (por ejemplo, después de un `git pull` a mano) y la carga sin cerrar. El aviso ⬆ aparece solo en menos de un minuto.
