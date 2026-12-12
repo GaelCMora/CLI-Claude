@@ -1604,7 +1604,7 @@ function mdTable(block, width, P) {
   return out;
 }
 function copyRow(label, text, P, lead = [['  ', P]]) { // fila con botón: al hacerle clic se copia `text`
-  const done = CH.copied && CH.copied.id === label + text && Date.now() - CH.copied.at < 2000; // recién copiado
+  const done = CH.copied && CH.copied.id === label + text && Date.now() - CH.copied.at < 4000; // recién copiado
   const row = [...lead, done ? ['✓ ' + tr('copiado', 'copied'), P + fg(C.str) + B] : ['⧉ ' + label, P + fg(C.dim)]];
   row.copy = text;
   row.copyId = label + text;
@@ -2331,7 +2331,11 @@ function setClipboard(text) {
     if (IS_WIN) p = spawn('powershell', ['-NoProfile', '-Command', '[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())'], { windowsHide: true });
     else if (process.platform === 'darwin') p = spawn('pbcopy');
     else p = spawn(process.env.WAYLAND_DISPLAY ? 'wl-copy' : 'xclip', process.env.WAYLAND_DISPLAY ? [] : ['-selection', 'clipboard']);
-    p.on('error', () => {});
+    // si el comando del sistema falla, se avisa (antes el error se tragaba en silencio)
+    let err = '';
+    p.stderr && p.stderr.on('data', d => { err += d; });
+    p.on('error', () => flash(tr('✗ No pude copiar al portapapeles', '✗ Could not copy to the clipboard')));
+    p.on('close', code => { if (code) flash(tr('✗ No pude copiar al portapapeles', '✗ Could not copy to the clipboard')); });
     p.stdin.on('error', () => {});
     p.stdin.end(text);
   } catch {}
@@ -3198,7 +3202,7 @@ function onMouse(btn, x, y, release) {
     const { text, id } = CH.shown[r];
     setClipboard(text);
     CH.copied = { id, at: Date.now() };
-    setTimeout(requestRender, 2100).unref(); // el botón vuelve a "⧉ copiar"
+    setTimeout(requestRender, 4100).unref(); // el botón vuelve a "⧉ copiar"
     flash(tr(`✓ Copiado (${text.split('\n').length} línea(s))`, `✓ Copied (${text.split('\n').length} line(s))`));
     return requestRender();
   }
@@ -3263,7 +3267,10 @@ if (SNAPSHOT) {
   if (process.env.CLI_CLAUDE_ASK) {
     CH.input = process.env.CLI_CLAUDE_ASK; sendChat();
     const t = setInterval(() => { if (!CH.proc && !S.themeBusy) { clearInterval(t);
-      if (process.env.CLI_CLAUDE_MOUSE_AFTER) { render(); splitMouse(process.env.CLI_CLAUDE_MOUSE_AFTER.replace(/\\e/g, '\x1b')); } // pruebas: clic ya con la respuesta en pantalla
+      if (process.env.CLI_CLAUDE_MOUSE_AFTER) { // pruebas: clic ya con la respuesta en pantalla; espera a que el portapapeles termine
+        render(); splitMouse(process.env.CLI_CLAUDE_MOUSE_AFTER.replace(/\\e/g, '\x1b'));
+        return setTimeout(() => { render(); process.stdout.write(R + '\n'); process.exit(0); }, 3000);
+      }
       if (process.env.CLI_CLAUDE_KEYS_AFTER) {
         feedKeys(process.env.CLI_CLAUDE_KEYS_AFTER);
         return setTimeout(() => { const w = setInterval(() => { if (!CH.proc) { clearInterval(w); render(); process.stdout.write(R + '\n'); process.exit(0); } }, 200); }, 300);
