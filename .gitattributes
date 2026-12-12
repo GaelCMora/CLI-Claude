@@ -1,0 +1,3 @@
+# Finales de línea LF en todo el repo: el #!/usr/bin/env node falla en Linux/macOS con CRLF
+* text=auto eol=lf
+*.svg text eol=lf

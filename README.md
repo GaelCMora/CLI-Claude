@@ -45,13 +45,25 @@ claude          # la primera vez te pide iniciar sesión con tu cuenta
 
 ### 2. Instalar CLI Claude
 
-```bash
+**Windows** (PowerShell o Windows Terminal):
+
+```powershell
 git clone https://github.com/GaelCMora/CLI-Claude.git
 cd CLI-Claude
 npm link
 ```
 
+**Linux y macOS:**
+
+```bash
+git clone https://github.com/GaelCMora/CLI-Claude.git
+cd CLI-Claude
+npm link            # si pide permisos: sudo npm link
+```
+
 Listo: ya tienes el comando `cli-claude` en cualquier terminal.
+
+> **Linux:** funciona en cualquier terminal moderna (GNOME Terminal, Konsole, Kitty, Alacritty, WezTerm…). Para que `Alt+←/→` y `Alt+↑/↓` funcionen, la terminal debe mandar la tecla Alt como *Meta*, que es lo normal. `Ctrl+R` usa `python3`, y para los `.ps1` usa `pwsh`.
 
 > **Sin instalar:** también puedes correrlo directo con `node bin/cli-claude.js`.
 
@@ -120,6 +132,16 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 | `/proyecto ruta` · `/volver` | Cambiar de carpeta en el explorador, o regresar a la anterior. |
 | `/claude` | Abrir Claude Code completo en la misma conversación. |
 | `/compact`, `/init`, `/review`, `/mcp`, `/agents`, `/hooks`, `/memory`, `/config`, `/status`, `/usage`, `/login`, `/doctor`… | Abren Claude Code completo en la misma conversación y corren el comando. Escribe `/exit` para volver al IDE. |
+
+### Seguir donde te quedaste: `/resume`
+
+Tus conversaciones anteriores aparecen agrupadas por fecha (Hoy, Ayer, Esta semana…). En cada una ves el proyecto, cuántos mensajes tiene y el último que enviaste. **Escribe para buscar**, elige con las flechas y presiona `Enter`: se carga el historial y se abre la carpeta del proyecto.
+
+<img src="docs/resume.svg" alt="Selector de /resume con conversaciones agrupadas por fecha y un buscador" width="100%">
+
+### Elegir modelo: `/modelo`
+
+<img src="docs/model.svg" alt="Selector de modelos con Opus, Sonnet y Haiku" width="100%">
 
 ### Permisos
 
