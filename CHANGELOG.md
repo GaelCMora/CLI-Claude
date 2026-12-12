@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.6.3
+- **CLI Claude en el menú de Windows Terminal:** `cli-claude --install-terminal` lo agrega con su ícono, junto a PowerShell; `--uninstall-terminal` lo quita. No modifica tu configuración.
+
 ## 1.6.2
 - **Todos los comandos a la vista:** al escribir `/`, con ↑↓ recorres la lista completa (comandos y skills). La lista avanza sola, muestra cuántos hay (`13 de 107`) y Enter ejecuta el que tengas marcado.
 

@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.2';
+const VERSION = '1.6.3';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -14,11 +14,44 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
   console.log(`CLI Claude ${VERSION} — editor de código para la terminal
 
 Uso:  cli-claude [carpeta | archivo]
+      cli-claude --install-terminal     agrega "CLI Claude" al menú de Windows Terminal
+      cli-claude --uninstall-terminal   lo quita
+      cli-claude --update               descarga la versión nueva
 
 Atajos dentro del editor: presiona F1.`);
   process.exit(0);
 }
 if (process.argv.includes('--version') || process.argv.includes('-v')) { console.log(VERSION); process.exit(0); }
+if (process.argv.includes('--install-terminal')) installTerminalProfile();
+// Agrega "CLI Claude" al menú ˅ de Windows Terminal con un "fragmento": un archivo JSON en una carpeta
+// que Windows Terminal lee al abrir. No toca tu settings.json y se quita borrando esa carpeta.
+function installTerminalProfile() {
+  if (!IS_WIN) { console.log('Esto es para Windows Terminal. En Linux/macOS crea un perfil en tu terminal con el comando: cli-claude'); process.exit(0); }
+  const dir = path.join(process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'), 'Microsoft', 'Windows Terminal', 'Fragments', 'CLI Claude');
+  fs.mkdirSync(dir, { recursive: true });
+  const icon = path.join(__dirname, '..', 'docs', 'icon.png');
+  const frag = {
+    profiles: [{
+      name: 'CLI Claude',
+      commandline: `"${process.execPath}" "${path.resolve(__filename)}"`,
+      startingDirectory: '%USERPROFILE%',
+      icon: fs.existsSync(icon) ? path.resolve(icon) : 'ms-appx:///ProfileIcons/{0caa0dad-35be-5f56-a8ff-afceeeaa6101}.png',
+      tabTitle: 'CLI Claude',
+      suppressApplicationTitle: true,
+      hidden: false,
+    }],
+  };
+  fs.writeFileSync(path.join(dir, 'cli-claude.json'), JSON.stringify(frag, null, 2));
+  console.log(`✓ Listo: "CLI Claude" aparecerá en el menú ˅ de Windows Terminal.
+  Cierra todas las ventanas de Windows Terminal y vuelve a abrirlo para verlo.
+  Para quitarlo: cli-claude --uninstall-terminal`);
+  process.exit(0);
+}
+if (process.argv.includes('--uninstall-terminal')) {
+  const dir = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'Windows Terminal', 'Fragments', 'CLI Claude');
+  try { fs.rmSync(dir, { recursive: true, force: true }); console.log('✓ Perfil de Windows Terminal quitado.'); } catch (e) { console.log('✗ ' + e.message); }
+  process.exit(0);
+}
 if (process.argv.includes('--update')) {
   const r = spawnSync('git', ['-C', path.resolve(__dirname, '..'), 'pull', '--ff-only'], { stdio: 'inherit' });
   process.exit(r.status || 0);

@@ -78,6 +78,14 @@ cli-claude app.js       # abre un archivo
 
 > **Tip:** en Windows se ve mejor en **Windows Terminal**, porque usa colores de 24 bits.
 
+### Tenerlo en el menú de Windows Terminal
+
+```powershell
+cli-claude --install-terminal
+```
+
+Cierra y vuelve a abrir Windows Terminal: **CLI Claude** aparece con su ícono en el menú **˅**, junto a PowerShell y Símbolo del sistema. No modifica tu configuración; para quitarlo usa `cli-claude --uninstall-terminal`.
+
 ### Actualizar
 
 CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás **⬆ /actualizar** arriba del chat:
