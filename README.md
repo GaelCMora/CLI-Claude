@@ -66,6 +66,20 @@ cli-claude app.js       # abre un archivo
 
 > **Tip:** en Windows se ve mejor en **Windows Terminal**, porque usa colores de 24 bits.
 
+### Actualizar
+
+CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás **⬆ /actualizar** arriba del chat:
+
+- **No te interrumpe:** escribe `/actualizar` y se descarga en segundo plano mientras sigues trabajando. La versión nueva se usa la próxima vez que lo abras.
+- **No borra nada:** tus proyectos, archivos y conversaciones no se tocan. Si modificaste el código de CLI Claude, no se sobrescribe; te avisa para que decidas.
+- **Desde la terminal:** también puedes usar `cli-claude --update`.
+
+> **¿Instalaste la versión 1.0.0?** Esa versión todavía no tenía `/actualizar`. Actualiza una sola vez a mano y de ahí en adelante será automático:
+> ```bash
+> cd CLI-Claude
+> git pull
+> ```
+
 ---
 
 ## Cómo se usa
