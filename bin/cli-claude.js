@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const SNAPSHOT = !!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -18,6 +18,10 @@ Atajos dentro del editor: presiona F1.`);
   process.exit(0);
 }
 if (process.argv.includes('--version') || process.argv.includes('-v')) { console.log(VERSION); process.exit(0); }
+if (process.argv.includes('--update')) {
+  const r = spawnSync('git', ['-C', path.resolve(__dirname, '..'), 'pull', '--ff-only'], { stdio: 'inherit' });
+  process.exit(r.status || 0);
+}
 if (!SNAPSHOT && (!process.stdin.isTTY || !process.stdout.isTTY)) {
   console.error('CLI Claude necesita una terminal interactiva.');
   process.exit(1);
@@ -143,7 +147,7 @@ const CMDS = [
   ['/nuevo', 'Conversación nueva'], ['/permisos', 'Dejarme ejecutar comandos (o quitarlo)'],
   ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)'], ['/add-dir', 'Darme acceso a otra carpeta'],
   ['/proyecto', 'Abrir una carpeta en el explorador'], ['/volver', 'Regresar a la carpeta anterior'],
-  ['/rewind', 'Regresar código y conversación a un mensaje anterior'],
+  ['/rewind', 'Regresar código y conversación a un mensaje anterior'], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude'],
   ['/remote-control', 'Seguir esta sesión desde el celular o la web'], ['/claude', 'Abrir Claude Code completo aquí'],
   ['/resume', 'Seguir una conversación o proyecto anterior'], ['/compact', 'Resumir la conversación'], ['/init', 'Crear CLAUDE.md del proyecto'],
   ['/review', 'Revisar cambios'], ['/mcp', 'Conectores MCP'], ['/agents', 'Agentes'], ['/hooks', 'Hooks'], ['/memory', 'Memoria'],
@@ -163,6 +167,43 @@ function showInEditor(p, snippet) {
   S.focus = keep === 'chat' ? 'chat' : 'editor';
   S.help = false;
 }
+// ─────────────── actualizaciones (git pull sin interrumpir) ───────────────
+const APP_DIR = path.resolve(__dirname, '..');
+const UPD = { available: 0, notes: [], busy: false };
+function git(args, cb) {
+  require('child_process').execFile('git', ['-C', APP_DIR, ...args], { timeout: 30000, windowsHide: true }, (e, out, err) => cb(e, String(out || '').trim(), String(err || '').trim()));
+}
+function checkUpdate(silent) {
+  if (!fs.existsSync(path.join(APP_DIR, '.git'))) { if (!silent) flash('Esta copia no se instaló con git · descarga la nueva versión desde GitHub'); return; }
+  git(['fetch', '--quiet'], e => {
+    if (e) { if (!silent) flash('✗ No pude revisar actualizaciones (¿sin internet?)'); return; }
+    git(['log', '--format=%s', 'HEAD..@{u}'], (e2, out) => {
+      UPD.notes = e2 || !out ? [] : out.split('\n');
+      UPD.available = UPD.notes.length;
+      if (UPD.available) flash(`⬆ Hay una versión nueva de CLI Claude · escribe /actualizar`);
+      else if (!silent) flash('✓ Ya tienes la versión más reciente');
+      requestRender();
+    });
+  });
+}
+function doUpdate() {
+  if (UPD.busy) return;
+  if (!fs.existsSync(path.join(APP_DIR, '.git'))) return flash('Esta copia no se instaló con git · descarga la nueva versión desde GitHub');
+  UPD.busy = true; flash('Actualizando CLI Claude…');
+  git(['pull', '--ff-only', '--quiet'], (e, out, err) => {
+    UPD.busy = false;
+    if (e) {
+      CH.msgs.push({ role: 'error', text: /local changes|overwritten|diverg|not possible to fast-forward/i.test(err)
+        ? 'No actualicé porque modificaste archivos de CLI Claude. Tus cambios siguen intactos; guárdalos o descártalos y vuelve a intentar.'
+        : 'No pude actualizar: ' + (err.split('\n')[0] || e.message) });
+    } else {
+      CH.msgs.push({ role: 'tool', text: `✓ CLI Claude actualizado${UPD.notes.length ? ': ' + UPD.notes.join(' · ') : ''}. Se aplica la próxima vez que lo abras; puedes seguir trabajando.` });
+      UPD.available = 0;
+    }
+    requestRender();
+  });
+}
+
 const MODELS = [
   [null, 'Predeterminado', 'El que tengas configurado en Claude Code'],
   ['opus', 'Opus', 'El más capaz: tareas difíciles y proyectos grandes'],
@@ -425,6 +466,7 @@ function sendChat() {
         return setRoot(p, true);
       }
       case '/volver': return goBack();
+      case '/actualizar': case '/update': return UPD.available ? doUpdate() : (checkUpdate(false), undefined);
       case '/resume': case '/continuar': return openResume();
       case '/rewind': case '/regresar': return openRewind();
       case '/remote-control': case '/remoto': return openRemote(arg);
@@ -559,7 +601,7 @@ function chatRow(r, cw, H, lines) {
   const P = R + bg(C.panel);
   if (r === 0) {
     const focus = S.focus === 'chat';
-    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [`· ${modelName()} · ${CH.mode === 'acceptEdits' ? 'edita archivos' : 'edita y ejecuta'}`, P + fg(C.dim)]], cw, P);
+    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '⬆ /actualizar ' : '', P + fg(C.str) + B], [`· ${modelName()} · ${CH.mode === 'acceptEdits' ? 'edita archivos' : 'edita y ejecuta'}`, P + fg(C.dim)]], cw, P);
   }
   const body = H - 3;
   if (r <= body) {
@@ -1214,4 +1256,5 @@ process.stdin.on('keypress', (str, key) => {
 process.stdout.on('resize', requestRender);
 enterScreen();
 render();
+setTimeout(() => checkUpdate(true), 1500);
 }
