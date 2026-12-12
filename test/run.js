@@ -102,6 +102,29 @@ test('Alt+F busca en todo el proyecto', () => {
   assert(all.includes('src/app.js'), 'no muestra el archivo con resultados');
   assert(all.includes('42:'), 'no muestra la línea 42');
 });
+// ── seguridad ──
+test('seguridad: el texto no puede mandar códigos ocultos a la terminal', () => {
+  const r = spawnSync(process.execPath, [CLI, proj], { encoding: 'utf8', env: { ...process.env, CLI_CLAUDE_SNAPSHOT: '1', CLI_CLAUDE_SIZE: '120x30', CLI_CLAUDE_CONFIG: cfg, CLI_CLAUDE_FOCUS: 'chat', CLI_CLAUDE_INPUT: 'hola\x1b]52;c;ZWNobyBoYWNr\x07 \x1b[2J' } });
+  assert(!r.stdout.includes('\x1b]52;c;ZWNo'), 'un OSC 52 (cambiar el portapapeles) llegó a la terminal');
+  assert(r.stdout.includes('·]52;c;ZWNo'), 'el texto no se mostró neutralizado');
+  assert(!r.stdout.includes('\x1b[2J'), 'un código para borrar la pantalla llegó a la terminal');
+});
+test('seguridad: un modelo que parece opción se rechaza', () => {
+  fs.writeFileSync(cfg, JSON.stringify({ model: '--dangerously-skip-permissions' }));
+  const all = screen({ CLI_CLAUDE_FOCUS: 'chat' }).join('\n');
+  fs.writeFileSync(cfg, '{}');
+  assert(!all.includes('dangerously'), 'aceptó un modelo que empieza con --');
+});
+test('seguridad: las consultas a Git desactivan core.fsmonitor', () => {
+  const src = fs.readFileSync(CLI, 'utf8');
+  const calls = src.match(/ex\('git', \[[^\]]*/g) || [];
+  assert(calls.length >= 5 && calls.every(c => c.includes('GIT_SAFE')), 'hay una consulta a Git sin GIT_SAFE');
+  assert(/core\.fsmonitor=false/.test(src), 'falta core.fsmonitor=false');
+});
+test('seguridad: claude se lanza sin shell cuando se encuentra el ejecutable', () => {
+  const src = fs.readFileSync(CLI, 'utf8');
+  assert(!/spawn\('claude'/.test(src.replace(/return \['claude', args\.map\(shellArg\), true\];/, '')), 'queda un spawn directo de claude con shell');
+});
 test('recuerda el modo y el modelo guardados', () => {
   fs.writeFileSync(cfg, JSON.stringify({ mode: 'plan', model: 'haiku' }));
   const all = screen({ CLI_CLAUDE_FOCUS: 'chat' }).join('\n');

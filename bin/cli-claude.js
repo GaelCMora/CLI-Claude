@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -109,7 +109,7 @@ Significado: bg fondo del editor; panel fondo de paneles laterales; bar barras s
 fg texto principal; fg2 texto secundario; hi texto resaltado; dim y gutter textos tenues; accent color principal de la interfaz; dark texto que va encima de accent;
 kw palabras clave; str cadenas; num números; com comentarios; fn funciones; type tipos; key errores y claves JSON; sel selección; selF selección con foco; match resultado de búsqueda.
 Valores enteros 0-255. Cuida que el texto contraste bien con su fondo.`;
-  const p = spawn('claude', ['-p', '--model', 'haiku', '--output-format', 'json'], { cwd: require('os').tmpdir(), shell: true, windowsHide: true, detached: !IS_WIN });
+  const p = claudeSpawn(['-p', '--model', 'haiku', '--output-format', 'json'], { cwd: require('os').tmpdir(), detached: !IS_WIN });
   let out = '';
   p.stdout.setEncoding('utf8');
   p.stdin.end(prompt);
@@ -324,7 +324,7 @@ CH.queue = []; CH.attach = [];
 { // modo y modelo elegidos la vez pasada
   const cfg = loadConfig();
   if (['acceptEdits', 'auto', 'plan', 'bypassPermissions'].includes(cfg.mode)) CH.mode = cfg.mode;
-  if (typeof cfg.model === 'string') CH.model = cfg.model;
+  if (typeof cfg.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,99}$/.test(cfg.model)) CH.model = cfg.model;
 }
 const MODES = [
   { id: 'acceptEdits', name: 'Manual', icon: '✎', desc: 'edita archivos; no ejecuta comandos', color: () => C.fn },
@@ -426,7 +426,42 @@ const MODELS = [
   ['haiku', 'Haiku', 'El más rápido y económico: cambios simples'],
 ];
 const modelName = () => (MODELS.find(m => m[0] === CH.model) || [, CH.model])[1];
-const quote = s => `"${String(s).replace(/"/g, '\\"')}"`;
+// ─────────────── ejecutar `claude` de forma segura ───────────────
+// Se busca el ejecutable real para lanzarlo SIN shell: así ningún argumento (nombres de carpeta,
+// nombre de sesión, modelo…) puede interpretarse como comando. Solo si no se encuentra se usa el
+// shell, con cada argumento escapado.
+const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+const CLAUDE_BIN = (() => {
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    if (IS_WIN) {
+      for (const p of [path.join(dir, 'claude.exe'), path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')]) if (isFile(p)) return p;
+      const js = path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
+      if (isFile(js)) return js;
+    } else if (isFile(path.join(dir, 'claude'))) return path.join(dir, 'claude');
+  }
+  return null;
+})();
+function shellArg(s) { // solo para el modo de respaldo con shell
+  s = String(s);
+  if (IS_WIN) return '"' + s.replace(/"/g, '').replace(/%/g, '%%') + '"'; // cmd.exe: las comillas no se pueden escapar, se quitan
+  return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+function claudeCmd(args) {
+  if (CLAUDE_BIN && CLAUDE_BIN.endsWith('.js')) return [process.execPath, [CLAUDE_BIN, ...args], false];
+  if (CLAUDE_BIN) return [CLAUDE_BIN, args, false];
+  return ['claude', args.map(shellArg), true];
+}
+function claudeSpawn(args, opts = {}) {
+  const [cmd, a, shell] = claudeCmd(args);
+  return spawn(cmd, a, { windowsHide: true, ...opts, shell });
+}
+function claudeSpawnSync(args, opts = {}) {
+  const [cmd, a, shell] = claudeCmd(args);
+  return spawnSync(cmd, a, { windowsHide: true, ...opts, shell });
+}
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,99}$/; // ids de sesión y modelos: nunca empiezan con "-" (no pueden colarse como opciones)
+const quote = s => String(s); // los argumentos ya no pasan por el shell (ver claudeCmd)
 const isInside = (p, dir) => { const r = path.relative(dir, p); return !r.startsWith('..') && !path.isAbsolute(r); };
 function extraDirs() { return [...new Set([...CH.dirs, ...(isInside(S.root, S.home) ? [] : [S.root])])]; }
 function setRoot(dir, push) {
@@ -555,8 +590,8 @@ function restartInPlace(note) {
     bufs: S.bufs.map(b => ({ path: b.path, lines: b.dirty ? b.lines : null, dirty: b.dirty, cx: b.cx, cy: b.cy, sx: b.sx, sy: b.sy })),
     ch: { msgs: CH.msgs, session: CH.session, mode: CH.mode, model: CH.model, dirs: CH.dirs, input: CH.input },
   };
-  const f = path.join(require('os').tmpdir(), `cli-claude-state-${process.pid}-${Date.now()}.json`);
-  try { fs.writeFileSync(f, JSON.stringify(state)); } catch (e) { return flash('✗ No pude guardar el estado: ' + e.message); }
+  const f = path.join(privDir(), `estado-${Date.now()}.json`);
+  try { fs.writeFileSync(f, JSON.stringify(state), { flag: 'wx', mode: 0o600 }); } catch (e) { return flash('✗ No pude guardar el estado: ' + e.message); }
   process.stdin.removeAllListeners('data');
   if (S.keys) S.keys.removeAllListeners('keypress');
   process.stdout.write('\x1b[?1002l\x1b[?1000l\x1b[?1006l');
@@ -695,12 +730,12 @@ function openFullClaude(text, extra = [], banner) {
   leaveScreen();
   process.stdin.setRawMode(false);
   const a = [...extra];
-  if (CH.session) a.push('--resume', CH.session);
-  if (CH.model) a.push('--model', CH.model);
+  if (CH.session && SAFE_ID.test(CH.session)) a.push('--resume', CH.session);
+  if (CH.model && SAFE_ID.test(CH.model)) a.push('--model', CH.model);
   for (const d of extraDirs()) a.push('--add-dir', quote(d));
   if (text) a.push(quote(text));
   process.stdout.write(`${fg(C.accent)}${B}◆ ${banner || 'Claude Code completo · escribe /exit para volver a CLI Claude'}${R}\n\n`);
-  try { spawnSync('claude', a, { cwd: S.home, stdio: 'inherit', shell: true }); } catch {}
+  try { claudeSpawnSync(a, { cwd: S.home, stdio: 'inherit' }); } catch {}
   process.stdin.setRawMode(true);
   enterScreen();
   CH.msgs.push({ role: 'tool', text: `Volviste de Claude Code${text ? ' (' + text + ')' : ''}` });
@@ -792,7 +827,10 @@ function sendChat() {
         return openPicker('Modo de trabajo', MODES.map(m => ({ title: (m.id === CH.mode ? '● ' : '  ') + m.name, sub: m.desc, m })),
           x => { CH.mode = x.m.id; saveConfig({ mode: CH.mode }); S.picker = null; flash(`Modo ${x.m.name}: ${x.m.desc}`); });
       case '/modelo': case '/model':
-        if (arg) { CH.model = arg; saveConfig({ model: arg }); return flash(`Modelo: ${arg}`); }
+        if (arg) {
+          if (!SAFE_ID.test(arg)) return flash('✗ Nombre de modelo no válido');
+          CH.model = arg; saveConfig({ model: arg }); return flash(`Modelo: ${arg}`);
+        }
         return openPicker('Elegir modelo', MODELS.map(([id, name, desc]) => ({
           title: (CH.model === id ? '● ' : '  ') + name, sub: desc, id,
         })), x => { CH.model = x.id; saveConfig({ model: x.id }); S.picker = null; flash(`✓ Modelo: ${modelName()}`); });
@@ -857,15 +895,15 @@ function sendChat() {
   const sent = ctx + body;
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', CH.mode];
   for (const d of new Set(imgs.map(f => path.dirname(f)))) if (!isInside(d, S.home)) args.push('--add-dir', quote(d));
-  if (CH.session) args.push('--resume', CH.session);
+  if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session);
   if (CH.session && CH.forkNext) args.push('--fork-session'); // la sesión está ocupada en otro lado: seguir en una copia
   CH.forkNext = false;
-  if (CH.model) args.push('--model', CH.model);
+  if (CH.model && SAFE_ID.test(CH.model)) args.push('--model', CH.model);
   for (const d of extraDirs()) args.push('--add-dir', quote(d));
   let p;
   // detached solo fuera de Windows (grupo de procesos propio para poder detenerlo entero).
   // En Windows, detached deja a claude sin consola y termina con código 1.
-  try { p = spawn('claude', args, { cwd: S.home, shell: true, windowsHide: true, detached: !IS_WIN }); }
+  try { p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN }); }
   catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
   CH.proc = p; CH.status = ''; CH.gotResult = false;
   Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDS[Math.floor(Math.random() * WORDS.length)] });
@@ -1364,7 +1402,8 @@ function runFile() {
   const b = buf();
   if (!b) return flash('Abre un archivo para ejecutarlo');
   if (b.dirty) save();
-  const f = `"${b.path}"`;
+  if (IS_WIN && /["%^&|<>]/.test(b.path)) return flash('✗ El nombre de este archivo tiene caracteres especiales; ejecútalo con Ctrl+T');
+  const f = shellArg(b.path); // escapado: un nombre como $(…).py no puede ejecutar nada
   const opener = process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open';
   const cmd = {
     js: `node ${f}`, mjs: `node ${f}`, cjs: `node ${f}`, ts: `npx -y tsx ${f}`, py: `${IS_WIN ? 'python' : 'python3'} ${f}`, sh: `bash ${f}`,
@@ -1621,10 +1660,15 @@ function editorKey(str, k, b) {
 }
 
 // ─────────────────────── dibujo ───────────────────────
+// Todo el texto que se dibuja pasa por aquí. Los caracteres de control (ESC, BEL, …) se cambian por "·":
+// sin esto, un archivo, un nombre de archivo o una respuesta podrían mandar órdenes ocultas a la terminal
+// (por ejemplo, cambiar lo que tienes en el portapapeles con OSC 52).
+const CTRL = /[\x00-\x1f\x7f-\x9f]/g;
 function seg(segs, width, fill) {
   let o = '', n = 0;
-  for (const [s, st] of segs) {
+  for (const [raw, st] of segs) {
     if (n >= width) break;
+    const s = String(raw).replace(/\t/g, ' ').replace(CTRL, '·');
     const t = s.slice(0, width - n);
     o += st + t; n += t.length;
   }
@@ -1800,11 +1844,16 @@ function requestRender() { if (!renderQueued) { renderQueued = true; setImmediat
 
 // ═══════════════════════ imágenes ═══════════════════════
 // Alt+V pega una imagen del portapapeles; arrastrar un archivo de imagen a la terminal también funciona.
-const IMG_DIR = path.join(require('os').tmpdir(), 'cli-claude-img');
+// Carpeta temporal privada de esta sesión (0700): en Linux /tmp es compartido por todos los usuarios
+let PRIV_DIR = null;
+function privDir() {
+  if (!PRIV_DIR) { PRIV_DIR = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cli-claude-')); try { fs.chmodSync(PRIV_DIR, 0o700); } catch {} }
+  return PRIV_DIR;
+}
+const IMG_DIR_LAZY = () => privDir();
 const IMG_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 function pasteImage() {
-  try { fs.mkdirSync(IMG_DIR, { recursive: true }); } catch {}
-  const file = path.join(IMG_DIR, `imagen-${Date.now()}.png`);
+  const file = path.join(IMG_DIR_LAZY(), `imagen-${Date.now()}.png`);
   let ok = false;
   try {
     if (IS_WIN) {
@@ -1869,7 +1918,7 @@ function takeImagePaths(text) { // rutas de imágenes arrastradas a la terminal 
 // Usa `claude --bg --remote-control`: la sesión corre aparte y tú sigues en el IDE.
 const RC = { id: null, url: '', state: '' };
 function runClaude(args, cb) {
-  const p = spawn('claude', args, { cwd: S.home, shell: true, windowsHide: true, detached: !IS_WIN });
+  const p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN });
   let out = '';
   p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
@@ -1880,11 +1929,12 @@ function startRemote(name) {
   if (RC.state) return flash('El control remoto ya se está iniciando…');
   RC.state = 'iniciando';
   CH.msgs.push({ role: 'tool', text: 'Iniciando control remoto en segundo plano…' });
-  const args = ['--bg', '--remote-control', quote(name || 'CLI Claude · ' + path.basename(S.home))];
+  const rcName = String(name || 'CLI Claude · ' + path.basename(S.home)).replace(/^-+/, '').slice(0, 80) || 'CLI Claude'; // nunca empieza con "-"
+  const args = ['--bg', '--remote-control', rcName];
   // --fork-session: el control remoto sigue en una COPIA con todo el historial,
   // así el chat del IDE no choca con la sesión que corre en segundo plano.
-  if (CH.session) args.push('--resume', CH.session, '--fork-session');
-  if (CH.model) args.push('--model', CH.model);
+  if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session, '--fork-session');
+  if (CH.model && SAFE_ID.test(CH.model)) args.push('--model', CH.model);
   runClaude(args, out => {
     const m = String(out).match(/backgrounded · (\w+)/);
     if (!m) {
@@ -2022,14 +2072,17 @@ function showPerf() {
 
 // ═══════════════════════ git en el explorador ═══════════════════════
 let gitTimer = null;
+// Un repo descargado puede traer en .git/config un programa que Git ejecuta en cada `git status`
+// (core.fsmonitor). Como el IDE consulta Git solo al abrir una carpeta, eso se desactiva siempre.
+const GIT_SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false'];
 function refreshGit() {
   clearTimeout(gitTimer);
   gitTimer = setTimeout(() => {
     const ex = require('child_process').execFile;
-    ex('git', ['-C', S.root, 'rev-parse', '--show-toplevel'], { windowsHide: true, timeout: 5000 }, (e, top) => {
+    ex('git', [...GIT_SAFE, '-C', S.root, 'rev-parse', '--show-toplevel'], { windowsHide: true, timeout: 5000 }, (e, top) => {
       if (e) { S.git = new Map(); return requestRender(); }
       top = String(top).trim();
-      ex('git', ['-C', S.root, 'status', '--porcelain', '-uall'], { windowsHide: true, timeout: 8000, maxBuffer: 8 << 20 }, (e2, out) => {
+      ex('git', [...GIT_SAFE, '-C', S.root, 'status', '--porcelain', '-uall'], { windowsHide: true, timeout: 8000, maxBuffer: 8 << 20 }, (e2, out) => {
         const g = new Map();
         if (!e2) for (const line of String(out).split('\n')) {
           if (line.length < 4) continue;
@@ -2042,16 +2095,16 @@ function refreshGit() {
         S.git = g; requestRender();
       });
       // rama, servidor (GitHub, Gitea, GitLab…) y commits por subir/bajar
-      ex('git', ['-C', S.root, 'rev-parse', '--abbrev-ref', 'HEAD'], { windowsHide: true, timeout: 5000 }, (e3, br) => {
+      ex('git', [...GIT_SAFE, '-C', S.root, 'rev-parse', '--abbrev-ref', 'HEAD'], { windowsHide: true, timeout: 5000 }, (e3, br) => {
         const info = { branch: e3 ? '' : String(br).trim(), host: '', ahead: 0, behind: 0 };
-        ex('git', ['-C', S.root, 'remote', 'get-url', 'origin'], { windowsHide: true, timeout: 5000 }, (e4, url) => {
+        ex('git', [...GIT_SAFE, '-C', S.root, 'remote', 'get-url', 'origin'], { windowsHide: true, timeout: 5000 }, (e4, url) => {
           url = e4 ? '' : String(url).trim();
           if (url) {
             const h = (url.match(/^[a-z]+:\/\/(?:[^@/]+@)?([^/:]+)/i) || url.match(/^[^@]+@([^:]+):/) || [])[1] || '';
             info.host = /github\.com$/i.test(h) ? 'GitHub' : /gitlab/i.test(h) ? 'GitLab' : /bitbucket/i.test(h) ? 'Bitbucket'
               : /codeberg/i.test(h) ? 'Codeberg' : /gitea/i.test(h + url) ? 'Gitea' : h;
           }
-          ex('git', ['-C', S.root, 'rev-list', '--left-right', '--count', 'HEAD...@{u}'], { windowsHide: true, timeout: 5000 }, (e5, out) => {
+          ex('git', [...GIT_SAFE, '-C', S.root, 'rev-list', '--left-right', '--count', 'HEAD...@{u}'], { windowsHide: true, timeout: 5000 }, (e5, out) => {
             if (!e5) { const [a, b2] = String(out).trim().split(/\s+/).map(Number); info.ahead = a || 0; info.behind = b2 || 0; }
             S.gitInfo = info.branch ? info : null; requestRender();
           });
@@ -2291,7 +2344,10 @@ process.stdin.resume();
 S.keys = keys;
 restoreRemote();
 process.on('SIGINT', () => {}); // Ctrl+C mientras corre un comando no debe cerrar el editor
-process.on('exit', () => { try { process.stdin.setRawMode(false); } catch {} });
+process.on('exit', () => {
+  try { process.stdin.setRawMode(false); } catch {}
+  if (PRIV_DIR) try { fs.rmSync(PRIV_DIR, { recursive: true, force: true }); } catch {} // imágenes pegadas y estado temporal
+});
 process.on('uncaughtException', e => { leaveScreen(); console.error(e); process.exit(1); });
 keys.on('keypress', (str, key) => {
   try { onKey(str, key || {}); } catch (e) { flash('✗ ' + e.message); }

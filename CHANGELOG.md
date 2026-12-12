@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.6.1 · seguridad
+- **Claude se lanza sin shell:** antes, en Linux y macOS, una carpeta llamada `$(comando)` podía ejecutar ese comando al usar `/add-dir`, imágenes o el control remoto.
+- **Modelos e ids de sesión validados:** un modelo como `--dangerously-skip-permissions` ya no puede colarse como opción.
+- **Texto neutralizado al dibujar:** un archivo, un nombre de archivo o una respuesta ya no pueden mandar códigos de control a la terminal (por ejemplo, OSC 52 para cambiar el portapapeles).
+- **`Ctrl+R` con nombres especiales:** el nombre del archivo se escapa y ya no puede ejecutar comandos.
+- **Git con `core.fsmonitor` desactivado:** abrir un repo descargado ya no puede ejecutar código.
+- **Temporales privados:** las imágenes y el estado van a una carpeta propia `0700` que se borra al cerrar.
+- `SECURITY.md` y 4 pruebas de seguridad nuevas.
+
 ## 1.6.0
 - **Seleccionar texto:** con `Shift+flechas`, arrastrando el mouse o con `Ctrl+A`. `Ctrl+C` / `Ctrl+X` copian y cortan al portapapeles de tu sistema.
 - **Aceptar o rechazar los cambios de Claude** en cada archivo: `Alt+A` / `Alt+R`, o `/revisar`, `/aceptar` y `/rechazar` para todos.
