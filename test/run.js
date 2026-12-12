@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+'use strict';
+// Pruebas de CLI Claude sin dependencias: `npm test`
+// Usan el modo de prueba (CLI_CLAUDE_SNAPSHOT), que dibuja una pantalla y sale. No llaman a Claude.
+const fs = require('fs'), path = require('path'), os = require('os'), { spawnSync } = require('child_process');
+const CLI = path.join(__dirname, '..', 'bin', 'cli-claude.js');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-claude-test-'));
+const proj = path.join(tmp, 'proyecto');
+fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
+fs.writeFileSync(path.join(proj, 'src', 'app.js'), Array.from({ length: 80 }, (_, i) => `const linea${i + 1} = ${i + 1}; // ñandú`).join('\n'));
+fs.writeFileSync(path.join(proj, 'README.md'), '# Prueba\n');
+const cfg = path.join(tmp, 'config.json');
+fs.writeFileSync(cfg, '{}');
+
+let ok = 0, fail = 0;
+function test(name, fn) {
+  try { fn(); ok++; console.log('  ✓ ' + name); }
+  catch (e) { fail++; console.log('  ✗ ' + name + '\n      ' + e.message); }
+}
+const assert = (c, msg) => { if (!c) throw new Error(msg); };
+function screen(env = {}) {
+  const r = spawnSync(process.execPath, [CLI, proj], {
+    encoding: 'utf8', timeout: 20000,
+    env: { ...process.env, CLI_CLAUDE_SNAPSHOT: '1', CLI_CLAUDE_SIZE: '150x38', CLI_CLAUDE_CONFIG: cfg, ...env },
+  });
+  if (r.status !== 0) throw new Error('salió con código ' + r.status + ': ' + (r.stderr || '').slice(0, 300));
+  let s = r.stdout;
+  s = s.slice(s.lastIndexOf('\x1b[1;1H'));
+  return s.split(/\x1b\[(?:\d+);1H/).map(x => x.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\x1b\][^\x07]*\x07/g, ''));
+}
+const editorFirstLine = rows => (rows[2] || '').slice(28).trim().split(/\s+/)[0];
+
+console.log('\nCLI Claude · pruebas\n');
+
+test('sin errores de sintaxis', () => {
+  const r = spawnSync(process.execPath, ['--check', CLI], { encoding: 'utf8' });
+  assert(r.status === 0, r.stderr);
+});
+test('la versión coincide con package.json', () => {
+  const v = spawnSync(process.execPath, [CLI, '--version'], { encoding: 'utf8' }).stdout.trim();
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
+  assert(v === pkg, `cli dice ${v}, package.json dice ${pkg}`);
+});
+test('sin acentos dañados en el código ni la documentación', () => {
+  for (const f of ['bin/cli-claude.js', 'README.md', 'CHANGELOG.md', 'package.json']) {
+    const t = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert(!/Ã[\x80-\xBF¡-ÿ]|â€/.test(t), `${f} tiene caracteres dañados (UTF-8 mal convertido)`);
+  }
+});
+test('no menciona marcas de otros editores', () => {
+  for (const f of ['bin/cli-claude.js', 'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md']) {
+    const t = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert(!/vs ?code|visual studio|cursor\.(sh|com)/i.test(t), `${f} menciona otro editor`);
+  }
+});
+test('dibuja la pantalla de bienvenida', () => {
+  const rows = screen({ CLI_CLAUDE_FOCUS: 'tree' });
+  assert(rows.join('\n').includes('C L I   C L A U D E'), 'no aparece el logo');
+});
+test('abre un archivo con acentos y números de línea', () => {
+  const rows = screen({ CLI_CLAUDE_OPEN: 'src/app.js', CLI_CLAUDE_FOCUS: 'editor' });
+  const all = rows.join('\n');
+  assert(all.includes('ñandú'), 'no muestra los acentos');
+  assert(editorFirstLine(rows) === '1', 'no empieza en la línea 1');
+});
+test('la rueda del mouse desplaza 3 líneas por vuelta', () => {
+  const rows = screen({ CLI_CLAUDE_OPEN: 'src/app.js', CLI_CLAUDE_FOCUS: 'editor', CLI_CLAUDE_MOUSE: '\\e[<65;60;10M\\e[<65;60;10M' });
+  assert(editorFirstLine(rows) === '7', 'esperaba la línea 7 arriba, salió ' + editorFirstLine(rows));
+});
+test('clic en una pestaña cambia de archivo', () => {
+  const rows = screen({ CLI_CLAUDE_OPEN: 'src/app.js', CLI_CLAUDE_OPEN2: 'README.md', CLI_CLAUDE_FOCUS: 'editor', CLI_CLAUDE_MOUSE: '\\e[<0;30;1M' });
+  assert(rows[rows.length - 2].includes('app.js'), 'la pestaña activa no cambió');
+});
+test('la lista de comandos aparece y se filtra al escribir', () => {
+  for (const [typed, c] of [['/res', '/resume'], ['/rew', '/rewind'], ['/tem', '/tema'], ['/rev', '/revisar'], ['/bus', '/buscar']]) {
+    const all = screen({ CLI_CLAUDE_FOCUS: 'chat', CLI_CLAUDE_INPUT: typed }).join('\n');
+    assert(all.includes(c), `al escribir ${typed} no aparece ${c}`);
+  }
+});
+test('@ sugiere archivos del proyecto', () => {
+  const all = screen({ CLI_CLAUDE_FOCUS: 'chat', CLI_CLAUDE_INPUT: 'revisa @app' }).join('\n');
+  assert(all.includes('@src/app.js'), 'no sugirió @src/app.js');
+});
+test('Shift+→ selecciona texto', () => {
+  const rows = screen({ CLI_CLAUDE_OPEN: 'src/app.js', CLI_CLAUDE_FOCUS: 'editor', CLI_CLAUDE_KEYS: '\\e[1;2C'.repeat(5) });
+  assert(rows[rows.length - 2].includes('5 caracteres seleccionados'), 'no reporta la selección');
+});
+test('Ctrl+K manda la selección al chat y Backspace borra la etiqueta completa', () => {
+  const sel = '\\e[1;2B\\e[1;2B'; // Shift+↓ dos veces: líneas 1-2
+  let all = screen({ CLI_CLAUDE_OPEN: 'src/app.js', CLI_CLAUDE_FOCUS: 'editor', CLI_CLAUDE_KEYS: sel + '\\x0b' }).join('\n');
+  assert(all.includes('[app.js:1-2]'), 'no aparece la etiqueta [app.js:1-2] en el chat');
+  all = screen({ CLI_CLAUDE_OPEN: 'src/app.js', CLI_CLAUDE_FOCUS: 'editor', CLI_CLAUDE_KEYS: sel + '\\x0b\\x7f' }).join('\n');
+  assert(!all.includes('[app.js:1-2]'), 'Backspace no borró la etiqueta');
+});
+test('la terminal de abajo corre un comando sin salir del IDE', () => {
+  const all = screen({ CLI_CLAUDE_FOCUS: 'tree', CLI_CLAUDE_KEYS: '\\x14echo hola-terminal\\r', CLI_CLAUDE_WAIT: '2500' }).join('\n');
+  assert(all.includes('TERMINAL'), 'no se abrió el panel');
+  assert(all.includes('hola-terminal'), 'no aparece la salida del comando');
+});
+test('Alt+F busca en todo el proyecto', () => {
+  const all = screen({ CLI_CLAUDE_FOCUS: 'tree', CLI_CLAUDE_KEYS: '\\eflinea42\\r' }).join('\n');
+  assert(all.includes('src/app.js'), 'no muestra el archivo con resultados');
+  assert(all.includes('42:'), 'no muestra la línea 42');
+});
+test('recuerda el modo y el modelo guardados', () => {
+  fs.writeFileSync(cfg, JSON.stringify({ mode: 'plan', model: 'haiku' }));
+  const all = screen({ CLI_CLAUDE_FOCUS: 'chat' }).join('\n');
+  fs.writeFileSync(cfg, '{}');
+  assert(all.includes('Plan'), 'no abrió en modo Plan');
+  assert(all.includes('Haiku'), 'no recordó el modelo');
+});
+test('aplica un tema guardado', () => {
+  fs.writeFileSync(cfg, JSON.stringify({ theme: 'claro' }));
+  const r = spawnSync(process.execPath, [CLI, proj], { encoding: 'utf8', env: { ...process.env, CLI_CLAUDE_SNAPSHOT: '1', CLI_CLAUDE_SIZE: '120x30', CLI_CLAUDE_CONFIG: cfg } });
+  fs.writeFileSync(cfg, '{}');
+  assert(r.stdout.includes('48;2;250;249;246'), 'no usó el fondo del tema Claro');
+});
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(`\n${ok} bien · ${fail} con error\n`);
+process.exit(fail ? 1 : 0);

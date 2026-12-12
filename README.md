@@ -19,7 +19,7 @@ Explorador, editor con colores y un chat con Claude que lee y edita tu código, 
 
 ## ¿Qué es?
 
-CLI Claude junta en tu terminal las tres partes de un editor tipo VS Code:
+CLI Claude junta en tu terminal las tres partes de un editor de código de escritorio:
 
 | Explorador | Editor | Chat con Claude |
 |---|---|---|
@@ -113,7 +113,21 @@ Mientras trabaja vas viendo:
 - **El explorador**, que se cambia solo cuando crea un proyecto nuevo. Presiona `Backspace` en el explorador o escribe `/volver` para regresar a la carpeta anterior.
 - **Al terminar:** cuántos tokens gastó y qué tan grande va la conversación.
 
-**¿Quieres mostrarle algo?** Copia una captura (`Win+Shift+S` en Windows) y presiona **`Alt+V`** en el chat, o arrastra un archivo de imagen a la terminal. Abajo verás **▣ 1 imagen**; escribe tu mensaje y Claude la verá.
+**¿Quieres mostrarle algo?** Copia una captura (`Win+Shift+S` en Windows) y presiona **`Alt+V`** en el chat, o arrastra un archivo de imagen a la terminal. Aparece **`[Imagen 1]`** en tu mensaje; con `Backspace` la quitas.
+
+**¿Quieres que vea un pedazo de código?** Selecciónalo en el editor y presiona **`Ctrl+K`**: se agrega como `[app.js:10-20]`. También puedes escribir **`@`** y el nombre de un archivo, con autocompletado.
+
+### Revisar lo que cambió Claude
+
+Cuando Claude termina, ves qué archivos cambió. En cada uno, una barra verde marca las líneas nuevas y abajo aparece **✎ Cambio de Claude**:
+
+- **`Alt+A`** acepta el cambio.
+- **`Alt+R`** lo rechaza: el archivo vuelve a como estaba.
+- **`/revisar`** lista todos los archivos cambiados; **`/aceptar`** y **`/rechazar`** actúan sobre todos a la vez.
+
+### Terminal integrada
+
+`Ctrl+T` abre un panel abajo del editor para correr comandos (`npm run dev`, `git status`…) sin salir del IDE, y `Ctrl+R` ejecuta ahí el archivo abierto. `Alt+T` muestra u oculta el panel y `Ctrl+C` detiene el comando. Para programas que te piden escribir algo (interactivos), usa `/claude` o tu terminal normal.
 
 **¿Se te ocurrió otra cosa mientras trabaja?** Escríbela y presiona Enter: queda **en cola (⏳)** y se envía sola en cuanto termine.
 
@@ -195,13 +209,15 @@ Los temas creados se guardan en `~/.cli-claude.json`, en `customThemes`. Puedes 
 | | RAM aproximada |
 |---|---|
 | **CLI Claude** | **~40 MB** (medido con un proyecto abierto; `/rendimiento` te muestra el tuyo) |
-| VS Code con extensiones | cientos de MB a más de 1 GB, según extensiones y proyecto |
+| Un editor de escritorio típico con extensiones | cientos de MB a más de 1 GB, según extensiones y proyecto |
 
 La RAM de CLI Claude se ve siempre en la esquina inferior derecha. Mientras Claude responde, el proceso `claude` usa su propia memoria aparte y se cierra al terminar cada respuesta.
 
 **Y además:**
-- **Mouse:** clic en archivos, pestañas y código. La rueda desplaza el archivo sin mover el cursor, como en VS Code. Para seleccionar texto con el mouse, mantén `Shift` presionado.
-- **Git:** los archivos modificados se ven en amarillo (`M`), los nuevos en verde (`U`) y los borrados en rojo (`D`).
+- **Mouse:** clic en archivos, pestañas y código. La rueda desplaza el archivo sin mover el cursor y arrastrar selecciona código. Para seleccionar con la terminal (por ejemplo, el texto del chat), mantén `Shift` mientras arrastras.
+- **Git:** los archivos modificados se ven en amarillo (`M`), los nuevos en verde (`U`) y los borrados en rojo (`D`). Abajo a la derecha ves la rama, el servidor (GitHub, Gitea, GitLab…) y cuántos commits faltan por subir (↑) o por bajar (↓).
+- **Seleccionar y copiar:** `Shift+flechas`, arrastrar el mouse o `Ctrl+A`; `Ctrl+C` copia al portapapeles de tu sistema.
+- **Buscar en todo el proyecto:** `Alt+F`.
 - **Archivos grandes:** los colores de sintaxis se guardan en caché, así que el editor no se traba.
 
 ---
@@ -217,9 +233,12 @@ La RAM de CLI Claude se ve siempre en la esquina inferior derecha. Mientras Clau
 | `Ctrl+P` | Buscar archivo por nombre | `Ctrl+N` | Nuevo archivo o carpeta (`/` al final) |
 | `Ctrl+F` · `F3` | Buscar · siguiente | `Ctrl+G` | Ir a una línea |
 | `Ctrl+Z` · `Ctrl+Y` | Deshacer · rehacer | `Ctrl+D` | Duplicar línea |
-| `Ctrl+X` · `C` · `V` | Cortar · copiar · pegar línea | `Alt+↑` · `Alt+↓` | Mover línea |
+| `Ctrl+X` · `Ctrl+C` | Cortar · copiar (selección o línea) | `Alt+↑` · `Alt+↓` | Mover línea |
 | `Alt+←` · `Alt+→` | Cambiar de pestaña | `Ctrl+W` | Cerrar pestaña |
 | `Alt+1…9` | Ir a la pestaña 1…9 | `Alt+V` | Pegar imagen en el chat |
+| `Shift+flechas` | Seleccionar texto | `Ctrl+A` | Seleccionar todo |
+| `Ctrl+K` | Mandar la selección a Claude | `Alt+F` | Buscar en todo el proyecto |
+| `Alt+A` · `Alt+R` | Aceptar · rechazar el cambio de Claude | `Alt+T` | Mostrar / ocultar la terminal |
 | `Ctrl+R` | Ejecutar el archivo abierto | `Ctrl+T` | Correr un comando de terminal |
 | `Esc` | Detener a Claude mientras responde | `F1` | Ver la ayuda |
 | `Ctrl+Q` | Salir | | |
@@ -277,7 +296,7 @@ Tu sesión de Claude Code caducó. Ejecuta `claude auth login` en una terminal, 
 <details>
 <summary><b>Se ven caracteres raros o sin colores</b></summary>
 
-Usa una terminal moderna con color de 24 bits: Windows Terminal, iTerm2, Kitty, Alacritty o la terminal de VS Code.
+Usa una terminal moderna con color de 24 bits: Windows Terminal, iTerm2, Kitty, Alacritty, WezTerm o GNOME Terminal.
 </details>
 
 ---

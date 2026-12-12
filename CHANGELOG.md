@@ -1,9 +1,23 @@
 # Cambios
 
+## 1.6.0
+- **Seleccionar texto:** con `Shift+flechas`, arrastrando el mouse o con `Ctrl+A`. `Ctrl+C` / `Ctrl+X` copian y cortan al portapapeles de tu sistema.
+- **Aceptar o rechazar los cambios de Claude** en cada archivo: `Alt+A` / `Alt+R`, o `/revisar`, `/aceptar` y `/rechazar` para todos.
+- **Terminal integrada abajo:** `Ctrl+T` y `Ctrl+R` corren los comandos en un panel sin salir del IDE. `Alt+T` lo muestra u oculta, y `Ctrl+C` detiene el comando.
+- **Buscar en todo el proyecto:** `Alt+F` o `/buscar`.
+- **Mandar código a Claude:** selecciona y presiona `Ctrl+K`; se agrega como `[app.js:10-20]`.
+- **`@archivo`** en el chat, con autocompletado.
+- **Imágenes como etiqueta** `[Imagen 1]` dentro del texto: `Backspace` la quita.
+- **`/copiar`** copia el último código que escribió Claude.
+- **Rama de Git en la barra**, con el servidor (GitHub, Gitea, GitLab…) y commits por subir (↑) o por bajar (↓).
+- **Aviso con sonido** cuando termina una respuesta larga.
+- **Colores para Kotlin, Dart, C# y Lua.**
+- **Pruebas automáticas:** `npm test`.
+
 ## 1.5.0
 - **Imágenes:** `Alt+V` (o `/imagen`) pega una imagen o captura del portapapeles en el chat, y también puedes arrastrar un archivo de imagen a la terminal. Claude la ve y responde sobre ella.
 - **Sin parpadeo:** la pantalla se dibuja de una sola vez y el cursor ya no parpadea mientras Claude trabaja.
-- **Rueda del mouse como en VS Code:** desplaza el archivo sin mover el cursor; cualquier tecla te regresa a donde estabas.
+- **Rueda del mouse:** desplaza el archivo sin mover el cursor; cualquier tecla te regresa a donde estabas.
 - **`Alt+1…9`** salta directo a una pestaña.
 - **`/resume` abre la carpeta del proyecto:** si la conversación empezó en un disco o carpeta grande, el explorador va directo a la carpeta donde trabajó Claude.
 
