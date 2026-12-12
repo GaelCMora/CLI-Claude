@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.6';
+const VERSION = '1.6.7';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -791,6 +791,12 @@ function toolSummary(c) {
 }
 function onClaudeEvent(e) {
   if (e.session_id) CH.session = e.session_id;
+  if (e.type === 'system' && e.subtype === 'compact_boundary' && e.compact_metadata) { // /compact terminó
+    const m = e.compact_metadata;
+    if (m.post_tokens) TOK.ctx = m.post_tokens;
+    CH.msgs.push({ role: 'tip', text: `Conversación resumida: ${fmtK(m.pre_tokens || 0)} → ${fmtK(m.post_tokens || 0)} tokens. Claude conserva lo importante y cada mensaje nuevo gasta menos.` });
+    TOK.tipsShown.delete('ctx70'); TOK.tipsShown.delete('ctx150');
+  }
   if (e.type === 'rate_limit_event' && e.rate_limit_info) {
     const w = e.rate_limit_info.unifiedWindows || {};
     if (w.five_hour) LIM.five = w.five_hour;
@@ -908,6 +914,12 @@ function sendChat() {
       case '/consejos': case '/tokens': return showTips();
       case '/rendimiento': case '/perf': return showPerf();
       case '/claude': return openFullClaude('');
+      // Comandos que Claude Code sabe correr sin pantalla: se quedan dentro del IDE
+      case '/compact':
+        if (!CH.session) return flash('Todavía no hay conversación que resumir');
+        break;
+      case '/init': case '/review': case '/security-review': case '/pr-comments':
+        break;
       default:
         if (!(S.skillNames && S.skillNames.has(cmd.slice(1)))) return openFullClaude(text);
         // es una skill: se manda a Claude como mensaje normal
@@ -933,7 +945,9 @@ function sendChat() {
     + (imgs.length ? `[El usuario adjuntó ${imgs.length} imagen(es). Ábrelas con la herramienta Read antes de responder: ${imgs.map(f => '"' + f + '"').join(', ')}]\n` : '')
     + (mentions.length ? `[Archivos que el usuario mencionó con @ (léelos si hace falta): ${mentions.map(f => '"' + f + '"').join(', ')}]\n` : '')
     + (codes.length ? codes.join('\n') + '\n' : '') + '\n';
-  const sent = ctx + body;
+  // Un comando (/compact, /init, una skill…) debe ir al inicio del mensaje para que Claude Code lo reconozca:
+  // el contexto del IDE va después, no antes.
+  const sent = body.startsWith('/') ? body + (body.startsWith('/compact') ? '' : '\n\n' + ctx.trim()) : ctx + body;
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', CH.mode];
   for (const d of new Set(imgs.map(f => path.dirname(f)))) if (!isInside(d, S.home)) args.push('--add-dir', quote(d));
   if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session);
@@ -946,7 +960,7 @@ function sendChat() {
   // En Windows, detached deja a claude sin consola y termina con código 1.
   try { p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN }); }
   catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
-  CH.proc = p; CH.status = ''; CH.gotResult = false;
+  CH.proc = p; CH.status = body.startsWith('/compact') ? 'resumiendo la conversación' : ''; CH.gotResult = false;
   Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDS[Math.floor(Math.random() * WORDS.length)] });
   CH.curCp = CH.checkpoints[sent] = {};
   p.stdin.end(sent);
@@ -2466,7 +2480,10 @@ if (SNAPSHOT) {
   if (process.env.CLI_CLAUDE_ASK) {
     CH.input = process.env.CLI_CLAUDE_ASK; sendChat();
     const t = setInterval(() => { if (!CH.proc && !S.themeBusy) { clearInterval(t);
-      if (process.env.CLI_CLAUDE_KEYS_AFTER) { feedKeys(process.env.CLI_CLAUDE_KEYS_AFTER); return setTimeout(() => { render(); process.stdout.write(R + '\n'); process.exit(0); }, 300); }
+      if (process.env.CLI_CLAUDE_KEYS_AFTER) {
+        feedKeys(process.env.CLI_CLAUDE_KEYS_AFTER);
+        return setTimeout(() => { const w = setInterval(() => { if (!CH.proc) { clearInterval(w); render(); process.stdout.write(R + '\n'); process.exit(0); } }, 200); }, 300);
+      }
       if (process.env.CLI_CLAUDE_REWIND) { openRewind(); S.picker.onPick(S.picker.items[0]); console.log('\nREWIND', JSON.stringify(CH.msgs.slice(-1)), 'input=', CH.input); process.exit(0); }
       render(); process.stdout.write(R + '\n'); process.exit(0); } }, 200);
   } else if (process.env.CLI_CLAUDE_WAIT) { setTimeout(() => { render(); process.stdout.write(R + '\n'); process.exit(0); }, +process.env.CLI_CLAUDE_WAIT); }

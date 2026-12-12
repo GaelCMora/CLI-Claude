@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.6.7
+- **`/compact` dentro del IDE:** ya no abre Claude Code completo. Resume la conversación en segundo plano y muestra cuánto bajó (`26k → 6.3k tokens`).
+- **`/init`, `/review` y `/security-review`** también corren dentro del IDE.
+- **Arreglado:** las skills y los comandos con `/` no se reconocían porque el contexto del IDE iba antes del comando. Ahora va después.
+
 ## 1.6.6
 - **+ en verde y − en rojo** en cada edición de Claude (`› Edit app.js +5 −1`).
 - **Conteo exacto:** en archivos grandes con cambios separados salían números enormes (`+2401 −2342`). Ahora se usa el algoritmo de Myers (el de `git diff`) y cada edición cuenta solo sus propias líneas.

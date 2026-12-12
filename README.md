@@ -190,7 +190,9 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 | `/add-dir ruta` | Darle acceso a otra carpeta. |
 | `/proyecto ruta` · `/volver` | Cambiar de carpeta en el explorador, o regresar a la anterior. |
 | `/claude` | Abrir Claude Code completo en la misma conversación. |
-| `/compact`, `/init`, `/review`, `/mcp`, `/agents`, `/hooks`, `/memory`, `/config`, `/status`, `/usage`, `/login`, `/doctor`… | Abren Claude Code completo en la misma conversación y corren el comando. Escribe `/exit` para volver al IDE. |
+| `/compact` | **Resume la conversación sin salir del IDE**, y te dice cuánto bajó (por ejemplo `26k → 6.3k tokens`). Claude conserva lo importante. |
+| `/init`, `/review`, `/security-review` y tus skills | Corren dentro del IDE, como cualquier mensaje. |
+| `/mcp`, `/agents`, `/hooks`, `/memory`, `/config`, `/status`, `/usage`, `/login`, `/doctor`… | Necesitan la pantalla de Claude Code: la abren en la misma conversación. Escribe `/exit` para volver al IDE. |
 
 ### Seguir donde te quedaste: `/resume`
 
