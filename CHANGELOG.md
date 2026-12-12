@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.14.0
+- **Botones ⧉ copiar:** en cada mensaje, y además en cada bloque de código y en cada tabla. En la computadora se usan con un clic y en el celular con un toque. Las tablas se copian listas para pegar en Excel.
+
 ## 1.13.0
 - **Hora de reinicio:** junto a las barras de uso (5 horas y semanal) aparece a qué hora se reinician, también en el celular.
 - **Chat con formato:** negritas, `código`, viñetas y tablas alineadas, en la computadora y en el celular.

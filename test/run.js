@@ -112,6 +112,26 @@ test('pegar un párrafo no lo manda en pedazos, y Enter solo sí envía', () => 
   fs.rmSync(dir, { recursive: true, force: true });
   assert(sent.includes('hola sola'), 'Enter normal no envió');
 });
+test('los botones ⧉ copian el mensaje, el código y la tabla', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'copy-test-'));
+  const claude = path.join(dir, 'claude.js'), clip = path.join(dir, 'clip.txt');
+  const reply = ['Hola **mundo**', '', '```js', 'const a = 1;', '```', '', '| A | B |', '|---|---|', '| **x** | y |'].join('\n');
+  fs.writeFileSync(claude, "process.stdin.resume().on('end',()=>{const o=x=>console.log(JSON.stringify(x));o({type:'stream_event',event:{type:'content_block_start',index:0,content_block:{type:'text',text:''}}});o({type:'stream_event',event:{type:'content_block_delta',index:0,delta:{type:'text_delta',text:" + JSON.stringify(reply) + "}}});o({type:'result',usage:{}})})");
+  const env = { CLI_CLAUDE_BIN: claude, CLI_CLAUDE_ASK: 'dame codigo', CLI_CLAUDE_CLIPBOARD: clip };
+  const rows = screen(env);
+  const click = label => {
+    const y = rows.findIndex(l => l.includes(label)); // el índice ya es la fila de la terminal
+    assert(y > 0, 'no aparece el botón ' + label);
+    screen({ ...env, CLI_CLAUDE_MOUSE_AFTER: `\\e[<0;140;${y}M` });
+    return fs.readFileSync(clip, 'utf8');
+  };
+  const code = click('⧉ copiar código'), table = click('⧉ copiar tabla');
+  const all = (() => { const y = rows.map(l => l.trimEnd().endsWith('⧉ copiar')).lastIndexOf(true); screen({ ...env, CLI_CLAUDE_MOUSE_AFTER: `\\e[<0;140;${y}M` }); return fs.readFileSync(clip, 'utf8'); })();
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert(code === 'const a = 1;', 'código mal copiado: ' + JSON.stringify(code));
+  assert(table === 'A\tB\nx\ty', 'tabla mal copiada: ' + JSON.stringify(table));
+  assert(all === reply, 'mensaje mal copiado: ' + JSON.stringify(all));
+});
 test('con idioma inglés muestra el tutorial en inglés', () => {
   writeCfg({ lang: 'en', tutorialDone: false });
   const all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');

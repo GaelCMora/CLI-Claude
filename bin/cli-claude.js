@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1080,6 +1080,7 @@ header b{color:var(--accent)} header span{color:var(--dim);overflow:hidden;text-
 .ai{color:var(--fg2)} .code,code{color:var(--str);font:inherit} .h{color:var(--accent);font-weight:700} b{color:var(--hi)}
 .scroll{overflow-x:auto;margin:6px 0}
 table{border-collapse:collapse;white-space:normal} td,th{border:1px solid var(--border);padding:3px 8px;text-align:left;vertical-align:top;color:var(--fg2)} th{color:var(--accent)}
+.cp{display:block;border:0;background:none;color:var(--dim);padding:4px 0 4px 2ch;font-size:12px}
 #use{padding:0 12px 6px;background:var(--bar);color:var(--dim);font-size:12px}
 .mark{display:flex;gap:1ch;margin-top:4px}
 .mark i{font-style:normal;color:var(--accent);flex:none}
@@ -1124,7 +1125,12 @@ function inline(d,text){text.split(INL).forEach(function(p){if(!p)return;var e;
   else if(p.length>2&&p.charAt(0)===TICK&&p.slice(-1)===TICK){e=document.createElement('code');e.textContent=p.slice(1,-1)}
   else e=document.createTextNode(p);
   d.appendChild(e)})}
-function table(box,lines){var wrap=el(box,'scroll'),t=document.createElement('table');wrap.appendChild(t);
+function copy(text,b,label){var t=document.createElement('textarea');t.value=text;t.setAttribute('readonly','');t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();t.setSelectionRange(0,text.length);
+  var ok=false;try{ok=document.execCommand('copy')}catch(e){}t.remove();b.textContent=ok?'✓ '+L.copied:'✗ '+L.fail2;setTimeout(function(){b.textContent='⧉ '+label},1500)}
+function cp(parent,label,text){var b=document.createElement('button');b.className='cp';b.textContent='⧉ '+label;b.onclick=function(){copy(text,b,label)};parent.appendChild(b)}
+function plain(s){return s.split('**').join('').split(TICK).join('')}
+function table(box,lines){
+  cp(box,L.copytable,lines.filter(function(l,i){return i!==1}).map(function(l){return l.trim().replace(/^\||\|$/g,'').split('|').map(function(c){return plain(c.trim())}).join('\t')}).join('\n'));var wrap=el(box,'scroll'),t=document.createElement('table');wrap.appendChild(t);
   lines.forEach(function(l,i){if(i===1)return;var tr=t.insertRow();l.trim().replace(/^\||\|$/g,'').split('|').forEach(function(c){var x=document.createElement(i?'td':'th');inline(x,c.trim());tr.appendChild(x)})})}
 $('lp').textContent=L.ask;$('enter').textContent=L.enter;$('t').placeholder=L.write;
 $('cam').textContent='◉ '+L.cam;$('gal').textContent='▣ '+L.gal;$('stop').textContent='■ '+L.stop;$('run').textContent='▶ '+L.run;
@@ -1133,16 +1139,17 @@ function el(parent,cls,text){var d=document.createElement('div');d.className=cls
 function mark(log,cls,sym,text){var d=el(log,'mark '+cls);var i=document.createElement('i');i.textContent=sym;d.appendChild(i);var s=document.createElement('span');s.textContent=text;d.appendChild(s);return s}
 function assistant(log,text){var fence=TICK+TICK+TICK,code=false,box=el(log,'body'),src=text.replace(/^\n+/,'').split('\n');
   for(var i=0;i<src.length;i++){var raw=src[i];
-    if(raw.trim().indexOf(fence)===0){code=!code;el(box,'tool','────────');continue}
+    if(raw.trim().indexOf(fence)===0){code=!code;if(!code){el(box,'tool','────────');continue}
+      var z=i+1;while(z<src.length&&src[z].trim().indexOf(fence)!==0)z++;cp(box,L.copycode,src.slice(i+1,z).join('\n'));continue}
     if(code){el(box,'code',raw||' ');continue}
     if(/^\s*\|/.test(raw)&&/^[\s|:-]*-[\s|:-]*$/.test(src[i+1]||'')){var j=i;while(j<src.length&&/^\s*\|/.test(src[j]))j++;table(box,src.slice(i,j));i=j-1;continue}
     var head=/^#+\s/.test(raw);
     var d=el(box,head?'h':'ai');inline(d,head?raw.replace(/^#+\s/,''):raw.replace(/^(\s*)[-*]\s+/,'$1• ')||' ')}}
 function draw(msgs){var log=$('log'),bottom=log.scrollHeight-log.scrollTop-log.clientHeight<60,prev='';log.textContent='';
   msgs.forEach(function(m){
-    if(m.role==='user'){el(log,'head',L.you);el(log,'body',m.text)}
-    else if(m.role==='assistant'){if(prev!=='assistant')el(log,'head','◆ Claude');assistant(log,m.text)}
-    else if(m.role==='plan'){el(log,'head','◇ '+L.plan);el(log,'body ai',m.text)}
+    if(m.role==='user'){el(log,'head',L.you);el(log,'body',m.text);cp(log,L.copy,m.text)}
+    else if(m.role==='assistant'){if(prev!=='assistant')el(log,'head','◆ Claude');assistant(log,m.text);cp(log,L.copy,m.text)}
+    else if(m.role==='plan'){el(log,'head','◇ '+L.plan);el(log,'body ai',m.text);cp(log,L.copy,m.text)}
     else if(m.role==='tool'){var s=mark(log,'tool','›',m.text);if(m.add!==undefined){[['add','  +'+m.add],['del',' −'+m.del]].forEach(function(x){var b=document.createElement('span');b.className=x[0];b.textContent=x[1];s.appendChild(b)})}}
     else mark(log,m.role,m.role==='error'?'✗':'✦',m.text);
     if(m.role==='user'||m.role==='assistant'||m.role==='plan')prev=m.role});
@@ -1184,7 +1191,7 @@ function movilPage() { // colores del tema actual y textos en el idioma del IDE
     ask: tr('Escribe la clave que muestra CLI Claude en tu computadora (vence en 5 minutos).', 'Type the code shown by CLI Claude on your computer (expires in 5 minutes).'),
     enter: tr('Entrar', 'Enter'), write: tr('Escribe a Claude…', 'Message Claude…'), cam: tr('foto', 'photo'), gal: tr('galería', 'gallery'),
     stop: tr('parar', 'stop'), run: tr('ejecutar plan', 'run plan'), you: tr('Tú', 'You'), plan: tr('Plan de Opus', "Opus' plan"),
-    offline: tr('sin conexión', 'offline'), fail: tr('No se pudo enviar', 'Could not send'),
+    offline: tr('sin conexión', 'offline'), copy: tr('copiar', 'copy'), copycode: tr('copiar código', 'copy code'), copytable: tr('copiar tabla', 'copy table'), copied: tr('copiado', 'copied'), fail2: tr('no se pudo', 'failed'), fail: tr('No se pudo enviar', 'Could not send'),
   };
   return MOVIL_PAGE.replace('/*VARS*/', () => vars).replace('__L__', () => JSON.stringify(L).replace(/</g, '\\u003c'));
 }
@@ -1596,17 +1603,32 @@ function mdTable(block, width, P) {
   });
   return out;
 }
+function copyRow(label, text, P, lead = [['  ', P]]) { // fila con botón: al hacerle clic se copia `text`
+  const row = [...lead, ['⧉ ' + label, P + fg(C.dim)]];
+  row.copy = text;
+  return row;
+}
+const mdPlain = s => s.replace(/\*\*|`/g, '');
 function mdRows(text, tw, P) {
   const rows = [], src = text.replace(/^\n+/, '').split('\n');
   const add = (row, pad = '  ') => rows.push([[pad, P], ...row]);
   let code = false;
   for (let i = 0; i < src.length; i++) {
     const raw = src[i];
-    if (/^\s*```/.test(raw)) { code = !code; add([['─'.repeat(Math.min(tw, 20)), P + fg(C.guide)]]); continue; }
+    if (/^\s*```/.test(raw)) {
+      code = !code;
+      if (!code) { add([['─'.repeat(Math.min(tw, 20)), P + fg(C.guide)]]); continue; }
+      let j = i + 1;
+      while (j < src.length && !/^\s*```/.test(src[j])) j++;
+      rows.push(copyRow(tr('copiar código', 'copy code'), src.slice(i + 1, j).join('\n'), P, [['  ── ', P + fg(C.guide)]]));
+      continue;
+    }
     if (code) { for (const l of wrap(raw, tw)) add([[l, P + fg(C.str)]]); continue; }
     if (/^\s*\|/.test(raw) && /^[\s|:-]*-[\s|:-]*$/.test(src[i + 1] || '')) {
       let j = i;
       while (j < src.length && /^\s*\|/.test(src[j])) j++;
+      const tsv = src.slice(i, j).filter((l, k) => k !== 1).map(l => mdCells(l).map(mdPlain).join('\t')).join('\n'); // se pega bien en Excel
+      rows.push(copyRow(tr('copiar tabla', 'copy table'), tsv, P));
       for (const row of mdTable(src.slice(i, j), tw, P)) add(row);
       i = j - 1; continue;
     }
@@ -1665,11 +1687,11 @@ function chatLines(width) {
   let prev = null;
   for (const m of CH.msgs) {
     if (m.role === 'user') {
-      rows.push(['', P], [' Tú', P + fg(C.accent) + B]);
+      rows.push(['', P], copyRow(tr('copiar', 'copy'), m.text, P, [[' Tú', P + fg(C.accent) + B], ['   ', P]]));
       for (const l of wrap(m.text, tw)) rows.push(['  ' + l, P + fg(C.fg)]);
     } else if (m.role === 'assistant') {
       if (prev === 'user') rows.push(['', P], [' ◆ Claude', P + fg(C.accent) + B]);
-      rows.push(...mdRows(m.text, tw, P));
+      rows.push(...mdRows(m.text, tw, P), copyRow(tr('copiar', 'copy'), m.text, P));
     } else if (m.role === 'tool') {
       const counts = m.add !== undefined ? `   +${m.add} −${m.del}` : '';
       const lines = wrap(m.text, Math.max(8, tw - 3 - counts.length));
@@ -1680,7 +1702,7 @@ function chatLines(width) {
       });
     } else if (m.role === 'plan') {
       rows.push(['', P], [' ◇ Plan de Opus', P + fg(C.kw) + B]);
-      rows.push(...mdRows(m.text, tw - 1, P));
+      rows.push(...mdRows(m.text, tw - 1, P), copyRow(tr('copiar plan', 'copy plan'), m.text, P));
     } else if (m.role === 'usage') {
       wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ◦ ') + l, P + fg(C.gutter)]));
     } else if (m.role === 'tip') {
@@ -1770,6 +1792,7 @@ function chatRow(r, cw, H, lines) {
   if (r <= body) {
     const start = Math.max(0, lines.length - body - CH.scroll);
     const L = lines[start + r - 1];
+    (CH.shown || (CH.shown = []))[r] = L ? L.copy : undefined;
     return L ? seg(Array.isArray(L[0]) ? L : [L], cw, P) : seg([], cw, P); // una fila puede tener varios colores
   }
   if (r === body + 1) { // línea de estado: modo + mini barra de uso
@@ -2298,6 +2321,7 @@ function deleteSel(b) {
   return true;
 }
 function setClipboard(text) {
+  if (process.env.CLI_CLAUDE_CLIPBOARD) return fs.writeFileSync(process.env.CLI_CLAUDE_CLIPBOARD, text); // pruebas: no tocar tu portapapeles
   // OSC 52: la terminal copia al portapapeles (funciona hasta por SSH); además el comando del sistema por si la terminal no lo soporta
   process.stdout.write('\x1b]52;c;' + Buffer.from(text, 'utf8').toString('base64') + '\x07');
   try {
@@ -3168,6 +3192,12 @@ function onMouse(btn, x, y, release) {
   }
   const r = y - 2;
   if (r < 0 || r >= H) return;
+  if (pane === 'chat' && CH.shown && CH.shown[r] !== undefined && r <= H - 3) {
+    const text = CH.shown[r];
+    setClipboard(text);
+    flash(tr(`✓ Copiado (${text.split('\n').length} línea(s))`, `✓ Copied (${text.split('\n').length} line(s))`));
+    return requestRender();
+  }
   if (pane === 'tree') {
     S.focus = 'tree';
     if (r === 0) { if (S.hist.length) goBack(); return requestRender(); }
@@ -3229,6 +3259,7 @@ if (SNAPSHOT) {
   if (process.env.CLI_CLAUDE_ASK) {
     CH.input = process.env.CLI_CLAUDE_ASK; sendChat();
     const t = setInterval(() => { if (!CH.proc && !S.themeBusy) { clearInterval(t);
+      if (process.env.CLI_CLAUDE_MOUSE_AFTER) { render(); splitMouse(process.env.CLI_CLAUDE_MOUSE_AFTER.replace(/\\e/g, '\x1b')); } // pruebas: clic ya con la respuesta en pantalla
       if (process.env.CLI_CLAUDE_KEYS_AFTER) {
         feedKeys(process.env.CLI_CLAUDE_KEYS_AFTER);
         return setTimeout(() => { const w = setInterval(() => { if (!CH.proc) { clearInterval(w); render(); process.stdout.write(R + '\n'); process.exit(0); } }, 200); }, 300);

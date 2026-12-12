@@ -103,6 +103,7 @@ Presiona la tecla **Windows**, escribe **CLI Claude** y Enter, igual que con cmd
 - Escribirle a Claude, **parar** una respuesta y **ejecutar el plan** del orquestador.
 - **Tomar una foto** o elegirla de la galería para que Claude la vea.
 - Ver negritas, código y **tablas** con formato, y los cambios de cada archivo en verde y rojo.
+- **Copiar** un mensaje, un bloque de código o una tabla con los botones **⧉**.
 - Ver tu **uso** de 5 horas y semanal, con la hora en que se reinicia.
 - Usarlo desde cualquier red con `/movil fuera`.
 
@@ -140,6 +141,10 @@ Si quieres mostrar tu uso en otro lado (luces del teclado, un widget), agrega a 
 ```
 
 Cada vez que Claude informa los límites, CLI Claude lo ejecuta y le manda por stdin un JSON con `five_hour` y `seven_day`. Solo en Windows; si falla, se ignora.
+
+### Copiar lo que te responde Claude
+
+Cada mensaje tiene un botón **⧉ copiar**: haz clic y queda en tu portapapeles. Los bloques de código y las tablas tienen su propio botón (las tablas se pegan directo en Excel). `/copiar` sigue copiando el último bloque de código sin usar el mouse.
 
 ### Idioma
 
