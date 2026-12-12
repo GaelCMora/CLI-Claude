@@ -86,6 +86,14 @@ cli-claude --install-terminal
 
 Cierra y vuelve a abrir Windows Terminal: **CLI Claude** aparece con su ícono en el menú **˅**, junto a PowerShell y Símbolo del sistema. No modifica tu configuración; para quitarlo usa `cli-claude --uninstall-terminal`.
 
+### Buscarlo desde el menú Inicio
+
+```powershell
+cli-claude --install-menu
+```
+
+Presiona la tecla **Windows**, escribe **CLI Claude** y Enter, igual que con cmd. Puedes anclarlo a Inicio o a la barra de tareas con clic derecho. En Linux aparece en tu menú de aplicaciones. Para quitarlo: `cli-claude --uninstall-menu`.
+
 ### Actualizar
 
 CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás **⬆ /actualizar** arriba del chat:

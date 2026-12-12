@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -16,6 +16,8 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
 Uso:  cli-claude [carpeta | archivo]
       cli-claude --install-terminal     agrega "CLI Claude" al menú de Windows Terminal
       cli-claude --uninstall-terminal   lo quita
+      cli-claude --install-menu         lo agrega al menú Inicio (buscable como "cmd")
+      cli-claude --uninstall-menu       lo quita
       cli-claude --update               descarga la versión nueva
 
 Atajos dentro del editor: presiona F1.`);
@@ -50,6 +52,57 @@ function installTerminalProfile() {
 if (process.argv.includes('--uninstall-terminal')) {
   const dir = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'Windows Terminal', 'Fragments', 'CLI Claude');
   try { fs.rmSync(dir, { recursive: true, force: true }); console.log('✓ Perfil de Windows Terminal quitado.'); } catch (e) { console.log('✗ ' + e.message); }
+  process.exit(0);
+}
+// Acceso directo en el menú Inicio (Windows) o en el lanzador de apps (Linux), para buscarlo como "cmd".
+function menuPaths() {
+  const home = require('os').homedir();
+  if (IS_WIN) {
+    const appdata = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    return { lnk: path.join(appdata, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'CLI Claude.lnk'), ico: path.join(local, 'CLI Claude', 'icon.ico') };
+  }
+  return { desktop: path.join(process.env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'applications', 'cli-claude.desktop') };
+}
+if (process.argv.includes('--install-menu')) {
+  const p = menuPaths(), script = path.resolve(__filename), png = path.resolve(__dirname, '..', 'docs', 'icon.png');
+  if (IS_WIN) {
+    const q = s => "'" + String(s).replace(/'/g, "''") + "'";
+    const ps = `$ErrorActionPreference='Stop'
+New-Item -ItemType Directory -Force ${q(path.dirname(p.ico))} | Out-Null
+try { Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap((New-Object System.Drawing.Bitmap ${q(png)}), 64, 64); $i = [System.Drawing.Icon]::FromHandle($b.GetHicon()); $f = [IO.File]::Create(${q(p.ico)}); $i.Save($f); $f.Close() } catch {}
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${q(p.lnk)})
+$s.TargetPath = ${q(process.execPath)}
+$s.Arguments = '"' + ${q(script)} + '"'
+$s.WorkingDirectory = $env:USERPROFILE
+$s.Description = 'Editor de código ligero con Claude'
+if (Test-Path ${q(p.ico)}) { $s.IconLocation = ${q(p.ico)} }
+$s.Save()`;
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { stdio: ['ignore', 'ignore', 'pipe'] });
+    if (r.status !== 0) { console.log('✗ No se pudo crear el acceso directo: ' + String(r.stderr || '').trim()); process.exit(1); }
+    console.log(`✓ Listo: presiona la tecla Windows y escribe "CLI Claude".
+  Clic derecho → "Anclar a Inicio" o "Anclar a la barra de tareas" si lo quieres a la mano.
+  Para quitarlo: cli-claude --uninstall-menu`);
+  } else {
+    fs.mkdirSync(path.dirname(p.desktop), { recursive: true });
+    const esc = s => '"' + String(s).replace(/(["`$\\])/g, '\\$1') + '"';
+    fs.writeFileSync(p.desktop, `[Desktop Entry]
+Type=Application
+Name=CLI Claude
+Comment=Editor de código ligero con Claude
+Exec=${esc(process.execPath)} ${esc(script)}
+Icon=${png}
+Terminal=true
+Categories=Development;IDE;
+`);
+    console.log('✓ Listo: busca "CLI Claude" en tu menú de aplicaciones.\n  Para quitarlo: cli-claude --uninstall-menu');
+  }
+  process.exit(0);
+}
+if (process.argv.includes('--uninstall-menu')) {
+  const p = menuPaths();
+  for (const f of [p.lnk, p.ico, p.desktop].filter(Boolean)) try { fs.rmSync(f, { force: true }); } catch {}
+  console.log('✓ Acceso directo quitado.');
   process.exit(0);
 }
 if (process.argv.includes('--update')) {

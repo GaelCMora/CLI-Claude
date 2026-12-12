@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.7.1
+- **Búscalo como cmd:** `cli-claude --install-menu` lo agrega al menú Inicio con su ícono (en Linux, al menú de aplicaciones). Tecla Windows → "CLI Claude" → Enter. `--uninstall-menu` lo quita.
+
 ## 1.7.0
 - **Tutorial de bienvenida:** la primera vez que abres CLI Claude, 5 pasos cortos te enseñan lo esencial (las tres partes de la pantalla, cómo pedirle cosas a Claude, comandos y modos, cómo no perder tu trabajo y atajos). → o Enter avanzan, ← regresa, Esc lo salta. `/tutorial` lo vuelve a mostrar.
 
