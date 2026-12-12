@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.12.1';
+const VERSION = '1.13.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1077,7 +1077,10 @@ header b{color:var(--accent)} header span{color:var(--dim);overflow:hidden;text-
 #log div{white-space:pre-wrap;overflow-wrap:anywhere}
 .head{margin-top:14px;font-weight:700;color:var(--accent)}
 .body{padding-left:2ch}
-.ai{color:var(--fg2)} .code{color:var(--str)} .h{color:var(--accent);font-weight:700}
+.ai{color:var(--fg2)} .code,code{color:var(--str);font:inherit} .h{color:var(--accent);font-weight:700} b{color:var(--hi)}
+.scroll{overflow-x:auto;margin:6px 0}
+table{border-collapse:collapse;white-space:normal} td,th{border:1px solid var(--border);padding:3px 8px;text-align:left;vertical-align:top;color:var(--fg2)} th{color:var(--accent)}
+#use{padding:0 12px 6px;background:var(--bar);color:var(--dim);font-size:12px}
 .mark{display:flex;gap:1ch;margin-top:4px}
 .mark i{font-style:normal;color:var(--accent);flex:none}
 .tool{color:var(--dim)} .tip,.error{color:var(--fg2)} .error i{color:var(--key)}
@@ -1099,6 +1102,7 @@ button.go{border-color:var(--accent);color:var(--accent);font-weight:700;height:
 </style></head>
 <body>
 <header><b>◆ CLI Claude</b><span id="st"></span></header>
+<div id="use" hidden></div>
 <div id="login" hidden><p id="lp"></p><input id="code" maxlength="8" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false"><button class="go" id="enter"></button><div id="err"></div></div>
 <div id="app" hidden>
 <div id="log"></div>
@@ -1114,16 +1118,26 @@ button.go{border-color:var(--accent);color:var(--accent);font-weight:700;height:
 var L=__L__;
 var $=function(i){return document.getElementById(i)};
 var ver='',photo='',sending=false,tick=0;
+var TICK=String.fromCharCode(96),INL=new RegExp('(\\*\\*[^*]+\\*\\*|'+TICK+'[^'+TICK+']+'+TICK+')');
+function inline(d,text){text.split(INL).forEach(function(p){if(!p)return;var e;
+  if(p.length>4&&p.slice(0,2)==='**'&&p.slice(-2)==='**'){e=document.createElement('b');e.textContent=p.slice(2,-2).split(TICK).join('')}
+  else if(p.length>2&&p.charAt(0)===TICK&&p.slice(-1)===TICK){e=document.createElement('code');e.textContent=p.slice(1,-1)}
+  else e=document.createTextNode(p);
+  d.appendChild(e)})}
+function table(box,lines){var wrap=el(box,'scroll'),t=document.createElement('table');wrap.appendChild(t);
+  lines.forEach(function(l,i){if(i===1)return;var tr=t.insertRow();l.trim().replace(/^\||\|$/g,'').split('|').forEach(function(c){var x=document.createElement(i?'td':'th');inline(x,c.trim());tr.appendChild(x)})})}
 $('lp').textContent=L.ask;$('enter').textContent=L.enter;$('t').placeholder=L.write;
 $('cam').textContent='◉ '+L.cam;$('gal').textContent='▣ '+L.gal;$('stop').textContent='■ '+L.stop;$('run').textContent='▶ '+L.run;
 function api(p,b){return fetch(p,{method:b?'POST':'GET',credentials:'same-origin',headers:b?{'Content-Type':'application/json'}:{},body:b?JSON.stringify(b):null}).then(function(r){return r.json().catch(function(){return {}}).then(function(j){return {ok:r.ok,status:r.status,j:j}})})}
 function el(parent,cls,text){var d=document.createElement('div');d.className=cls;if(text!==undefined)d.textContent=text;parent.appendChild(d);return d}
 function mark(log,cls,sym,text){var d=el(log,'mark '+cls);var i=document.createElement('i');i.textContent=sym;d.appendChild(i);var s=document.createElement('span');s.textContent=text;d.appendChild(s);return s}
-function assistant(log,text){var fence=String.fromCharCode(96,96,96),code=false;var box=el(log,'body');
-  text.replace(/^\n+/,'').split('\n').forEach(function(raw){
-    if(raw.trim().indexOf(fence)===0){code=!code;el(box,'tool','────────');return}
-    var head=!code&&/^#+\s/.test(raw);
-    el(box,code?'code':head?'h':'ai',(code?raw:raw.replace(/\*\*/g,'').replace(/^#+\s/,''))||' ')})}
+function assistant(log,text){var fence=TICK+TICK+TICK,code=false,box=el(log,'body'),src=text.replace(/^\n+/,'').split('\n');
+  for(var i=0;i<src.length;i++){var raw=src[i];
+    if(raw.trim().indexOf(fence)===0){code=!code;el(box,'tool','────────');continue}
+    if(code){el(box,'code',raw||' ');continue}
+    if(/^\s*\|/.test(raw)&&/^[\s|:-]*-[\s|:-]*$/.test(src[i+1]||'')){var j=i;while(j<src.length&&/^\s*\|/.test(src[j]))j++;table(box,src.slice(i,j));i=j-1;continue}
+    var head=/^#+\s/.test(raw);
+    var d=el(box,head?'h':'ai');inline(d,head?raw.replace(/^#+\s/,''):raw.replace(/^(\s*)[-*]\s+/,'$1• ')||' ')}}
 function draw(msgs){var log=$('log'),bottom=log.scrollHeight-log.scrollTop-log.clientHeight<60,prev='';log.textContent='';
   msgs.forEach(function(m){
     if(m.role==='user'){el(log,'head',L.you);el(log,'body',m.text)}
@@ -1140,6 +1154,7 @@ function poll(){return api('/api/state?v='+ver).then(function(r){
   show(true);var s=r.j;
   $('st').textContent=s.project+' · '+s.model+' · '+s.mode;
   if(s.msgs){ver=s.v;draw(s.msgs)}
+  $('use').hidden=!s.usage;$('use').textContent=s.usage||'';
   $('busy').hidden=!s.busy;$('stop').hidden=!s.busy;$('run').hidden=!s.plan||s.busy;
   if(s.busy)$('busy').textContent='✻✶✽✢'.charAt(tick++%4)+' '+s.status+'… '+s.secs+'s';
 }).catch(function(){$('st').textContent=L.offline})}
@@ -1164,7 +1179,7 @@ $('fcam').onchange=pick;$('fgal').onchange=pick;
 loop();
 </script></body></html>`;
 function movilPage() { // colores del tema actual y textos en el idioma del IDE
-  const vars = ['bg', 'panel', 'bar', 'fg', 'fg2', 'dim', 'accent', 'str', 'key', 'border'].map(k => `--${k}:rgb(${C[k].join(',')})`).join(';');
+  const vars = ['bg', 'panel', 'bar', 'fg', 'fg2', 'hi', 'dim', 'accent', 'str', 'key', 'border'].map(k => `--${k}:rgb(${C[k].join(',')})`).join(';');
   const L = {
     ask: tr('Escribe la clave que muestra CLI Claude en tu computadora (vence en 5 minutos).', 'Type the code shown by CLI Claude on your computer (expires in 5 minutes).'),
     enter: tr('Entrar', 'Enter'), write: tr('Escribe a Claude…', 'Message Claude…'), cam: tr('foto', 'photo'), gal: tr('galería', 'gallery'),
@@ -1182,7 +1197,8 @@ function movilState(seen) {
   const msgs = CH.msgs.filter(m => !m.priv && /^(user|assistant|tool|error|tip|plan)$/.test(m.role)).slice(-80)
     .map(m => ({ role: m.role, text: String(m.text || ''), add: m.add, del: m.del }));
   const v = require('crypto').createHash('sha1').update(JSON.stringify(msgs)).digest('hex').slice(0, 16);
-  return { v, msgs: v === seen ? undefined : msgs, // si no cambió nada no se vuelve a mandar (ahorra datos)
+  const usage = [['5h', LIM.five], [tr('semana', 'week'), LIM.week]].filter(x => x[1]).map(([l, w]) => `${l} ${Math.round((w.utilization || 0) * 100)}% ${resetAt(w)}`.trim()).join('  ·  ');
+  return { v, usage, msgs: v === seen ? undefined : msgs, // si no cambió nada no se vuelve a mandar (ahorra datos)
     busy: !!CH.proc, status: CH.status || TURN.word, secs: CH.proc ? Math.floor((Date.now() - TURN.start) / 1000) : 0, plan: !!ORCH.pending,
     model: ORCH.on ? tr('orquestado', 'orchestrated') : modelName(), mode: (MODES.find(m => m.id === CH.mode) || MODES[0]).name, project: path.basename(S.root) || S.root };
 }
@@ -1526,6 +1542,88 @@ function wrap(text, width) {
   }
   return out;
 }
+// ─────────────── formato del chat: negritas, código, listas y tablas ───────────────
+function mdRuns(text, base, P) { // tramos [texto, estilo]
+  return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter(Boolean).map(p =>
+    p.length > 4 && p.startsWith('**') && p.endsWith('**') ? [p.slice(2, -2).replace(/`/g, ''), P + fg(C.hi) + B]
+    : p.length > 2 && p[0] === '`' && p.endsWith('`') ? [p.slice(1, -1), P + fg(C.str)] : [p, base]);
+}
+function wrapRuns(runs, width) { // como wrap(), pero conservando el estilo de cada tramo
+  const lines = [[]];
+  let n = 0;
+  const put = (t, st) => { lines[lines.length - 1].push([t, st]); n += t.length; };
+  const nl = () => { lines.push([]); n = 0; };
+  for (const [text, st] of runs) for (let word of text.split(/(\s+)/)) {
+    if (!word) continue;
+    if (n + word.length > width) {
+      if (/^\s+$/.test(word)) { nl(); continue; }
+      if (n) nl();
+      while (word.length > width) { put(word.slice(0, width), st); nl(); word = word.slice(width); }
+    }
+    put(word, st);
+  }
+  return lines;
+}
+const mdCells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(s => s.trim());
+function mdTable(block, width, P) {
+  const data = block.filter((l, i) => i !== 1).map(mdCells), n = Math.max(...data.map(r => r.length));
+  const len = s => mdRuns(s, '', P).reduce((a, x) => a + x[0].length, 0);
+  const w = Array.from({ length: n }, (_, i) => Math.max(1, ...data.map(r => len(r[i] || ''))));
+  const room = width - 3 * (n - 1), total = () => w.reduce((a, b) => a + b, 0);
+  while (total() > room) { const k = w.indexOf(Math.max(...w)); if (w[k] <= 5) break; w[k]--; }
+  const out = [], line = P + fg(C.border);
+  if (total() > room) { // no cabe ni apretada: cada fila como lista "columna: valor"
+    for (const r of data.slice(1)) {
+      r.forEach((v, i) => wrapRuns(mdRuns((data[0][i] ? '**' + data[0][i].replace(/\*/g, '') + '**: ' : '') + v, P + fg(C.fg2), P), width).forEach(l => out.push(l)));
+      out.push([['─'.repeat(Math.min(width, 20)), line]]);
+    }
+    return out;
+  }
+  const sep = () => out.push([[w.map(x => '─'.repeat(x)).join('─┼─'), line]]);
+  const cell = data.map((r, ri) => w.map((cw, i) => wrapRuns(mdRuns(r[i] || '', P + (ri ? fg(C.fg2) : fg(C.accent) + B), P), cw)));
+  const tall = cell.some(r => r.some(x => x.length > 1)); // con celdas de varias líneas, se separa cada fila
+  cell.forEach((r, ri) => {
+    if (ri === 1 || (ri > 1 && tall)) sep();
+    const h = Math.max(...r.map(x => x.length));
+    for (let y = 0; y < h; y++) {
+      const row = [];
+      r.forEach((x, i) => {
+        const runs = x[y] || [], used = runs.reduce((a, s) => a + s[0].length, 0);
+        row.push(...runs, [' '.repeat(Math.max(0, w[i] - used)), P], [i < n - 1 ? ' │ ' : '', line]);
+      });
+      out.push(row);
+    }
+  });
+  return out;
+}
+function mdRows(text, tw, P) {
+  const rows = [], src = text.replace(/^\n+/, '').split('\n');
+  const add = (row, pad = '  ') => rows.push([[pad, P], ...row]);
+  let code = false;
+  for (let i = 0; i < src.length; i++) {
+    const raw = src[i];
+    if (/^\s*```/.test(raw)) { code = !code; add([['─'.repeat(Math.min(tw, 20)), P + fg(C.guide)]]); continue; }
+    if (code) { for (const l of wrap(raw, tw)) add([[l, P + fg(C.str)]]); continue; }
+    if (/^\s*\|/.test(raw) && /^[\s|:-]*-[\s|:-]*$/.test(src[i + 1] || '')) {
+      let j = i;
+      while (j < src.length && /^\s*\|/.test(src[j])) j++;
+      for (const row of mdTable(src.slice(i, j), tw, P)) add(row);
+      i = j - 1; continue;
+    }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(raw)) { add([['─'.repeat(Math.min(tw, 30)), P + fg(C.guide)]]); continue; }
+    const head = raw.match(/^#+\s+(.*)/);
+    if (head) { for (const l of wrap(head[1].replace(/\*\*|`/g, ''), tw)) add([[l, P + fg(C.accent) + B]]); continue; }
+    const item = raw.match(/^(\s*)([-*]|\d+[.)])\s+(.*)/);
+    if (item) { // viñetas y números, con sangría al continuar
+      const mark = item[1] + (/\d/.test(item[2]) ? item[2] : '•') + ' ';
+      wrapRuns(mdRuns(item[3], P + fg(C.fg2), P), Math.max(8, tw - mark.length))
+        .forEach((l, k) => add([[k ? ' '.repeat(mark.length) : mark, P + fg(C.accent)], ...l]));
+      continue;
+    }
+    for (const l of wrapRuns(mdRuns(raw, P + fg(C.fg2), P), tw)) add(l);
+  }
+  return rows;
+}
 function chatLines(width) {
   const P = R + bg(C.panel), rows = [], tw = Math.max(8, width - 3);
   if (S.picker) {
@@ -1571,13 +1669,7 @@ function chatLines(width) {
       for (const l of wrap(m.text, tw)) rows.push(['  ' + l, P + fg(C.fg)]);
     } else if (m.role === 'assistant') {
       if (prev === 'user') rows.push(['', P], [' ◆ Claude', P + fg(C.accent) + B]);
-      let code = false;
-      for (const raw of m.text.replace(/^\n+/, '').split('\n')) {
-        if (/^\s*```/.test(raw)) { code = !code; rows.push(['  ' + '─'.repeat(Math.min(tw, 20)), P + fg(C.guide)]); continue; }
-        const st = code ? fg(C.str) : /^#+\s/.test(raw) ? fg(C.accent) + B : fg(C.fg2);
-        const clean = code ? raw : raw.replace(/\*\*/g, '').replace(/^#+\s/, '');
-        for (const l of wrap(clean, tw)) rows.push(['  ' + l, P + st]);
-      }
+      rows.push(...mdRows(m.text, tw, P));
     } else if (m.role === 'tool') {
       const counts = m.add !== undefined ? `   +${m.add} −${m.del}` : '';
       const lines = wrap(m.text, Math.max(8, tw - 3 - counts.length));
@@ -1588,7 +1680,7 @@ function chatLines(width) {
       });
     } else if (m.role === 'plan') {
       rows.push(['', P], [' ◇ Plan de Opus', P + fg(C.kw) + B]);
-      for (const l of wrap(m.text, tw - 2)) rows.push(['   ' + l, P + fg(C.fg2)]);
+      rows.push(...mdRows(m.text, tw - 1, P));
     } else if (m.role === 'usage') {
       wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ◦ ') + l, P + fg(C.gutter)]));
     } else if (m.role === 'tip') {
@@ -1639,6 +1731,32 @@ function paletteRows(width) {
     [` ${more}↑↓ elegir · Tab completa · Enter ejecuta`, R + bg(C.panel) + fg(C.gutter)]];
 }
 const palPick = m => m[clamp(S.palSel || 0, 0, m.length - 1)][0]; // el comando marcado en la lista
+// hora en que se reinicia un límite (resetsAt viene en segundos); si no es hoy, con el día
+function resetAt(w) {
+  if (!w || !w.resetsAt || w.resetsAt * 1000 < Date.now()) return '';
+  const d = new Date(w.resetsAt * 1000), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const day = d.toDateString() === new Date().toDateString() ? '' : tr(['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][d.getDay()], ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]) + ' ';
+  return '↻ ' + day + hm;
+}
+function usageBar(md, cw, P) {
+  const build = (cells, hint) => {
+    const segs = [[' ' + md.icon + ' ' + md.name + ' ', P + fg(md.color()) + B], [hint ? '(⇧Tab) ' : '', P + fg(C.gutter)]];
+    for (const [lbl, w] of [['5h', LIM.five], [tr('sem', 'week'), LIM.week]]) {
+      if (!w) continue;
+      const pct = Math.round((w.utilization || 0) * 100), n = clamp(Math.round(pct * cells / 100), 0, cells);
+      const col = pct >= 85 ? C.key : pct >= 60 ? C.type : C.str, at = resetAt(w);
+      segs.push([' ' + lbl + ' ', P + fg(C.dim)], ['▰'.repeat(n), P + fg(col)], ['▱'.repeat(cells - n), P + fg(C.guide)], [` ${pct}%`, P + fg(col)], [at ? ' ' + at : '', P + fg(C.gutter)]);
+    }
+    return segs;
+  };
+  if (!LIM.five && !LIM.week) return build(0, true).concat([[tr(' uso: aparece tras el primer mensaje', ' usage: shows after your first message'), P + fg(C.gutter)]]);
+  let segs;
+  for (const [cells, hint] of [[10, true], [5, true], [5, false], [0, false]]) { // lo que quepa en el ancho
+    segs = build(cells, hint);
+    if (segs.reduce((n, s) => n + s[0].length, 0) <= cw) break;
+  }
+  return segs;
+}
 function inputLines(cw, H) {
   return wrap(CH.input, Math.max(8, cw - 4)).slice(-clamp(H - 6, 1, 6));
 }
@@ -1656,16 +1774,7 @@ function chatRow(r, cw, H, lines) {
   }
   if (r === body + 1) { // línea de estado: modo + mini barra de uso
     const md = MODES.find(m => m.id === CH.mode) || MODES[0];
-    const segs = [[' ' + md.icon + ' ' + md.name + ' ', P + fg(md.color()) + B], ['(⇧Tab) ', P + fg(C.gutter)]];
-    const bar = (lbl, w) => {
-      if (!w) return;
-      const pct = Math.round((w.utilization || 0) * 100), n = Math.round(pct / 10);
-      const col = pct >= 85 ? C.key : pct >= 60 ? C.type : C.str;
-      segs.push([' ' + lbl + ' ', P + fg(C.dim)], ['▰'.repeat(n), P + fg(col)], ['▱'.repeat(10 - n), P + fg(C.guide)], [` ${pct}%`, P + fg(col)]);
-    };
-    bar('5h', LIM.five); bar('sem', LIM.week);
-    if (!LIM.five && !LIM.week) segs.push([tr(' uso: aparece tras el primer mensaje', ' usage: shows after your first message'), P + fg(C.gutter)]);
-    return seg(segs, cw, P);
+    return seg(usageBar(md, cw, P), cw, P);
   }
   const n = r - (body + 2), more = wrap(CH.input, Math.max(8, cw - 4)).length > il.length;
   if (!CH.input && S.focus !== 'chat') return seg([[' ❯ ', P + fg(C.dim)], ['Ctrl+L para hablar con Claude', P + fg(C.gutter)]], cw, P);

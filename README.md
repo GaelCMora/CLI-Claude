@@ -96,6 +96,16 @@ Presiona la tecla **Windows**, escribe **CLI Claude** y Enter, igual que con cmd
 
 ### Desde el celular: `/movil`
 
+<img src="docs/movil.png" alt="CLI Claude visto desde el celular" width="320">
+
+**Lo que puedes hacer desde el celular:**
+- Ver y seguir **la misma conversación** que en tu computadora, con tu tema y tu idioma.
+- Escribirle a Claude, **parar** una respuesta y **ejecutar el plan** del orquestador.
+- **Tomar una foto** o elegirla de la galería para que Claude la vea.
+- Ver negritas, código y **tablas** con formato, y los cambios de cada archivo en verde y rojo.
+- Ver tu **uso** de 5 horas y semanal, con la hora en que se reinicia.
+- Usarlo desde cualquier red con `/movil fuera`.
+
 Es la misma conversación en tu celular: se ve como el CLI, con tu tema, y puedes escribir, mandar fotos, parar a Claude y ejecutar un plan del orquestador.
 
 | Comando | Desde dónde funciona |
@@ -205,7 +215,7 @@ Cambia de modo con **⇧Tab** en el chat o con `/modo`. El modo activo se ve aba
 
 ### Barra de uso
 
-Junto al modo aparece cuánto llevas de tu límite de Claude: **5h ▰▰▰▰▰▱▱▱▱▱ 51%** y **sem ▰▰▰▰▱▱▱▱▱▱ 46%**. Se pone amarilla después del 60% y roja después del 85%, para que no te quedes sin mensajes a la mitad de algo.
+Junto al modo aparece cuánto llevas de tu límite de Claude: **5h ▰▰▰▰▰▱▱▱▱▱ 51%** y **sem ▰▰▰▰▱▱▱▱▱▱ 46%**. Se pone amarilla después del 60% y roja después del 85%, para que no te quedes sin mensajes a la mitad de algo. Al lado de cada barra, **↻** indica a qué hora se reinicia ese límite (con el día si no es hoy).
 
 ### Orquestador: `/orquestar` (ahorra tokens)
 

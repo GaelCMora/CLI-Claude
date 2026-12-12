@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.13.0
+- **Hora de reinicio:** junto a las barras de uso (5 horas y semanal) aparece a qué hora se reinician, también en el celular.
+- **Chat con formato:** negritas, `código`, viñetas y tablas alineadas, en la computadora y en el celular.
+
 ## 1.12.1
 - **Arreglado: pegar un párrafo ya no lo manda en varios mensajes.** El cuadro de entrada muestra hasta 6 líneas, y el mensaje conserva sus saltos de línea.
 
