@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.4.1
+- **Arreglado:** con `/remote-control` encendido, los mensajes del IDE fallaban con *"That session is running in the background"*. Ahora el control remoto usa una copia de la conversación, y si el error vuelve a aparecer, el IDE reenvía el mensaje en una copia sin mostrar el error.
+
 ## 1.4.0
 - **Control remoto sin salir del IDE:** `/remote-control` corre en segundo plano y te da el link. `/remote-off` lo apaga.
 - **Mientras Claude trabaja:** palabra animada, tiempo, tokens en vivo y `Esc` para detener.

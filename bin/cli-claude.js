@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -711,10 +711,13 @@ function sendChat() {
   for (const x of S.bufs) x.marks = null;
   CH.turnStart = {}; TOK.lastPromptLen = text.length; TOK.usedTools = false;
   CH.msgs.push({ role: 'user', text });
+  CH.lastText = text;
   const b = buf();
   const ctx = `[IDE: proyecto abierto en el explorador "${S.root}"` + (b ? `, archivo abierto "${b.path}", cursor en la línea ${b.cy + 1}${b.dirty ? ', con cambios sin guardar' : ''}` : '') + ']\n\n';
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', CH.mode];
   if (CH.session) args.push('--resume', CH.session);
+  if (CH.session && CH.forkNext) args.push('--fork-session'); // la sesión está ocupada en otro lado: seguir en una copia
+  CH.forkNext = false;
   if (CH.model) args.push('--model', CH.model);
   for (const d of extraDirs()) args.push('--add-dir', quote(d));
   let p;
@@ -741,6 +744,17 @@ function sendChat() {
     if (CH.proc !== p) return;
     CH.proc = null; CH.status = '';
     if (code && !CH.gotResult) CH.msgs.push({ role: 'error', text: err.trim().split('\n').slice(-3).join(' ') || `claude terminó con código ${code}` });
+    // La conversación la tiene abierta otra sesión (p. ej. control remoto): reintentar en una copia, sin mostrar el error
+    const last = CH.msgs[CH.msgs.length - 1];
+    if (last && last.role === 'error' && /running in the background|already running/i.test(last.text) && !CH.retried) {
+      CH.msgs.pop();
+      const u = CH.msgs.map(m => m.role).lastIndexOf('user');
+      if (u >= 0) CH.msgs.splice(u, 1);
+      CH.msgs.push({ role: 'tool', text: 'Esta conversación está abierta en el control remoto · sigo aquí en una copia con todo el historial' });
+      CH.retried = true; CH.forkNext = true; CH.input = CH.lastText;
+      setTimeout(() => { sendChat(); CH.retried = false; requestRender(); }, 50);
+      return requestRender();
+    }
     if (CH.queue.length) setTimeout(() => { if (!CH.proc && CH.queue.length) { CH.input = CH.queue.shift(); sendChat(); requestRender(); } }, 50);
     reloadFromDisk(); requestRender();
   });
@@ -844,7 +858,7 @@ function chatLines(width) {
       rows.push(['', P], [' ● Control remoto activo', P + fg(C.str) + B]);
       wrap('Ábrelo en el celular (app de Claude) o en el navegador:', tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.fg)]));
       wrap(m.text, tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.fn) + '\x1b[4m']));
-      wrap('Sigue encendido aunque cierres el IDE · /remote-off para apagarlo', tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.dim)]));
+      wrap('Es una copia de esta conversación: lo que hagas en el celular no choca con el IDE. Sigue encendido aunque cierres el IDE · /remote-off para apagarlo', tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.dim)]));
     } else wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ✗ ') + l, P + fg(C.key)]));
     prev = /^(tool|usage|tip|remote)$/.test(m.role) ? prev : m.role;
   }
@@ -1554,7 +1568,9 @@ function startRemote(name) {
   RC.state = 'iniciando';
   CH.msgs.push({ role: 'tool', text: 'Iniciando control remoto en segundo plano…' });
   const args = ['--bg', '--remote-control', quote(name || 'CLI Claude · ' + path.basename(S.home))];
-  if (CH.session) args.push('--resume', CH.session);
+  // --fork-session: el control remoto sigue en una COPIA con todo el historial,
+  // así el chat del IDE no choca con la sesión que corre en segundo plano.
+  if (CH.session) args.push('--resume', CH.session, '--fork-session');
   if (CH.model) args.push('--model', CH.model);
   runClaude(args, out => {
     const m = String(out).match(/backgrounded · (\w+)/);
