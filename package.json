@@ -1,0 +1,17 @@
+{
+  "name": "cli-claude",
+  "version": "1.0.0",
+  "description": "Editor de código ligero estilo IDE para la terminal, sin dependencias",
+  "bin": {
+    "cli-claude": "bin/cli-claude.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GaelCMora/CLI-Claude.git"
+  },
+  "keywords": ["claude", "ide", "terminal", "editor", "tui", "cli"],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

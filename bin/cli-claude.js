@@ -1,0 +1,1130 @@
+#!/usr/bin/env node
+'use strict';
+// CLI Claude — editor de código ligero para la terminal. Cero dependencias.
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+const { spawn, spawnSync } = require('child_process');
+
+const VERSION = '1.0.0';
+const SNAPSHOT = !!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
+
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  console.log(`CLI Claude ${VERSION} — editor de código para la terminal
+
+Uso:  cli-claude [carpeta | archivo]
+
+Atajos dentro del editor: presiona F1.`);
+  process.exit(0);
+}
+if (process.argv.includes('--version') || process.argv.includes('-v')) { console.log(VERSION); process.exit(0); }
+if (!SNAPSHOT && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+  console.error('CLI Claude necesita una terminal interactiva.');
+  process.exit(1);
+}
+
+// ───────────────────────── tema ─────────────────────────
+const C = {
+  bg: [22, 22, 26], panel: [27, 27, 32], bar: [35, 35, 41], line: [33, 33, 40], border: [48, 48, 56],
+  fg: [214, 214, 206], dim: [120, 120, 132], gutter: [76, 76, 88], guide: [46, 46, 54],
+  accent: [217, 119, 87], dark: [22, 22, 26], kw: [199, 146, 234], str: [163, 206, 128],
+  num: [247, 140, 108], com: [104, 112, 128], fn: [130, 170, 255], type: [255, 203, 107],
+  key: [240, 113, 120], sel: [42, 42, 50], selF: [74, 50, 42], match: [96, 74, 28],
+};
+const R = '\x1b[0m', B = '\x1b[1m';
+const fg = c => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
+const bg = c => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
+const TAB = 4;
+
+// ─────────────────────── lenguajes ───────────────────────
+const KW = {
+  js: 'break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return super switch this throw try typeof var void while with yield async await static get set null undefined true false interface type enum implements private public protected readonly as',
+  py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self',
+  c: 'auto break case char const continue default do double else enum extern float for goto if int long register return short signed sizeof static struct switch typedef union unsigned void volatile while class public private protected new delete this true false null nullptr namespace using template typename virtual override bool string var let fn func package import struct impl mut pub use mod match interface go defer chan select range type map final abstract extends implements throws throw try catch finally',
+  sh: 'if then else elif fi for while do done case esac in function return local export echo exit source',
+  ps: 'if else elseif foreach for while do switch function return param begin process end try catch finally throw break continue',
+  sql: 'select from where insert into update delete create table drop alter join left right inner outer on group by order having limit as and or not null values set primary key',
+};
+const LANGS = {};
+const COMMENT = { '//': '\\/\\/.*$|\\/\\*.*?(?:\\*\\/|$)', '#': '#.*$', '/*': '\\/\\*.*?(?:\\*\\/|$)', '--': '--.*$', none: '(?!)' };
+const STR = /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?/.source;
+function def(exts, name, comment, kw, extra = {}) {
+  const re = new RegExp(`(${COMMENT[comment || 'none']})|(${STR})|(\\b\\d[\\w.]*)|([A-Za-z_$][\\w$]*)`, 'g');
+  const set = new Set((kw || '').split(' ').filter(Boolean));
+  for (const e of exts.split(' ')) LANGS[e] = { name: name || e.toUpperCase(), kw: set, re, ...extra };
+}
+def('js mjs cjs jsx', 'JavaScript', '//', KW.js);
+def('ts tsx', 'TypeScript', '//', KW.js);
+def('py', 'Python', '#', KW.py);
+for (const e of 'c h cpp hpp cc java cs go rs kt swift dart php'.split(' ')) def(e, null, '//', KW.c);
+def('sh bash zsh', 'Shell', '#', KW.sh);
+def('ps1 psm1', 'PowerShell', '#', KW.ps);
+def('css scss less', 'CSS', '/*', '');
+def('json', 'JSON', null, 'true false null', { json: true });
+def('yml yaml toml ini env', 'Config', '#', 'true false null yes no');
+def('sql', 'SQL', '--', KW.sql);
+LANGS.md = LANGS.markdown = { name: 'Markdown', md: true };
+const HTML_RE = /(<!--.*?(?:-->|$))|("[^"]*"?|'[^']*'?)|(<\/?[\w-]+|\/?>)|([\w-]+(?==))/g;
+for (const e of 'html htm xml svg vue'.split(' ')) LANGS[e] = { name: 'HTML', html: true, re: HTML_RE };
+
+const ICON = {
+  js: [241, 224, 90], mjs: [241, 224, 90], cjs: [241, 224, 90], jsx: [97, 218, 251], ts: [49, 120, 198], tsx: [97, 218, 251],
+  py: [90, 160, 220], json: [203, 171, 90], md: [190, 190, 190], html: [227, 76, 38], css: [150, 120, 230],
+  sh: [137, 224, 81], ps1: [90, 140, 230], go: [0, 173, 216], rs: [222, 165, 132], java: [176, 114, 25], c: [85, 85, 255], cpp: [243, 75, 125],
+};
+
+function highlight(t, L) {
+  const col = new Array(t.length).fill(null);
+  if (!L) return col;
+  const paint = (a, b, c) => { for (let i = a; i < b; i++) col[i] = c; };
+  if (L.md) {
+    if (/^\s*#/.test(t)) paint(0, t.length, C.accent);
+    else if (/^\s*```/.test(t)) paint(0, t.length, C.com);
+    else {
+      const re = /(`[^`]*`)|(\*\*[^*]+\*\*)|(\[[^\]]*\]\([^)]*\))|^(\s*(?:[-*+]|\d+\.)\s)|^(\s*>.*)/g;
+      let m;
+      while ((m = re.exec(t))) {
+        if (!m[0].length) { re.lastIndex++; continue; }
+        paint(m.index, m.index + m[0].length, m[1] ? C.str : m[2] ? C.type : m[3] ? C.fn : m[4] ? C.accent : C.com);
+      }
+    }
+    return col;
+  }
+  const re = L.re; re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(t))) {
+    const a = m.index, b = a + m[0].length;
+    if (b === a) { re.lastIndex++; continue; }
+    if (L.html) { paint(a, b, m[1] ? C.com : m[2] ? C.str : m[3] ? C.key : C.type); continue; }
+    if (m[1]) paint(a, b, C.com);
+    else if (m[2]) paint(a, b, L.json && /^\s*:/.test(t.slice(b)) ? C.key : C.str);
+    else if (m[3]) paint(a, b, C.num);
+    else if (m[4]) {
+      if (L.kw.has(m[4])) paint(a, b, C.kw);
+      else if (/^\s*\(/.test(t.slice(b))) paint(a, b, C.fn);
+      else if (/^[A-Z]/.test(m[4])) paint(a, b, C.type);
+    }
+  }
+  return col;
+}
+
+function expand(s) {
+  if (!s.includes('\t')) return s;
+  let o = '';
+  for (let i = 0; i < s.length; i++) o += s[i] === '\t' ? ' '.repeat(TAB - (o.length % TAB)) : s[i];
+  return o;
+}
+function vcol(s, cx) {
+  let v = 0;
+  for (let i = 0; i < cx && i < s.length; i++) v = s[i] === '\t' ? v + TAB - (v % TAB) : v + 1;
+  return v;
+}
+
+// ──────────────────────── estado ────────────────────────
+const S = {
+  root: '', home: '', hist: [], tree: [], tsel: 0, tscroll: 0, expanded: new Set(), bufs: [], cur: -1, focus: 'tree',
+  sidebar: true, chat: true, prompt: null, msg: '', msgAt: 0, clip: null, search: '', match: null, help: false,
+  picker: null, pasting: false, waitKey: false, quitArmed: false, closeArmed: false, lastCmd: '', lastKey: '', files: null,
+};
+const buf = () => S.bufs[S.cur] || null;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function flash(m) { S.msg = m; S.msgAt = Date.now(); setTimeout(requestRender, 3600); }
+function dims() {
+  const w = Math.max(40, process.stdout.columns || 100), h = Math.max(10, process.stdout.rows || 30);
+  const sw = S.sidebar ? clamp(Math.floor(w * 0.18), 18, 30) : 0;
+  const cw = S.chat ? clamp(Math.floor(w * 0.36), 30, 70) : 0;
+  const ex = sw ? sw + 1 : 0;
+  return { w, h, H: h - 3, sw, ex, cw, ew: Math.max(10, w - ex - (cw ? cw + 1 : 0)) };
+}
+
+// ─────────────────────── chat con Claude ───────────────────────
+const CH = { msgs: [], input: '', proc: null, session: null, status: '', tick: 0, scroll: 0, gotResult: false, mode: 'acceptEdits', model: null, dirs: [], pending: {} };
+const CMDS = [
+  ['/nuevo', 'Conversación nueva'], ['/permisos', 'Dejarme ejecutar comandos (o quitarlo)'],
+  ['/modelo', 'Cambiar modelo: /modelo opus | sonnet | haiku'], ['/add-dir', 'Darme acceso a otra carpeta'],
+  ['/proyecto', 'Abrir una carpeta en el explorador'], ['/volver', 'Regresar a la carpeta anterior'],
+  ['/claude', 'Abrir Claude Code completo aquí'], ['/remote-control', 'Controlar esta sesión desde el celular o la web'],
+  ['/resume', 'Seguir una conversación o proyecto anterior'], ['/compact', 'Resumir la conversación'], ['/init', 'Crear CLAUDE.md del proyecto'],
+  ['/review', 'Revisar cambios'], ['/mcp', 'Conectores MCP'], ['/agents', 'Agentes'], ['/hooks', 'Hooks'], ['/memory', 'Memoria'],
+  ['/config', 'Configuración'], ['/status', 'Estado de la cuenta'], ['/usage', 'Uso y límites'], ['/login', 'Iniciar sesión'], ['/doctor', 'Diagnóstico'],
+];
+function showInEditor(p, snippet) {
+  if (!fs.existsSync(p)) return;
+  const keep = S.focus;
+  openFile(p);
+  const b = buf();
+  if (b && b.path === p) {
+    const first = (snippet || '').split(/\r?\n/).find(l => l.trim());
+    const y = first ? b.lines.findIndex(l => l.includes(first.trim())) : -1;
+    b.cy = y >= 0 ? y : 0; b.cx = 0; b.want = 0;
+    b.sy = Math.max(0, b.cy - 3);
+  }
+  S.focus = keep === 'chat' ? 'chat' : 'editor';
+  S.help = false;
+}
+const quote = s => `"${String(s).replace(/"/g, '\\"')}"`;
+const isInside = (p, dir) => { const r = path.relative(dir, p); return !r.startsWith('..') && !path.isAbsolute(r); };
+function extraDirs() { return [...new Set([...CH.dirs, ...(isInside(S.root, S.home) ? [] : [S.root])])]; }
+function setRoot(dir, push) {
+  if (push && dir !== S.root) S.hist.push(S.root);
+  S.root = dir; S.expanded.clear(); S.tsel = 0; S.tscroll = 0; S.files = null; S.sidebar = true;
+  buildTree();
+  flash(`📁 ${dir}${S.hist.length ? '  · Backspace en el explorador para volver' : ''}`);
+}
+function goBack() { if (S.hist.length) setRoot(S.hist.pop(), false); else flash('No hay carpeta anterior'); }
+function followProject(p, isWrite) {
+  // Fuera de la carpeta actual: seguir al proyecto. Dentro: solo si Claude está creando una carpeta nueva.
+  let proj;
+  if (isInside(p, S.root)) {
+    const rel = path.relative(S.root, p);
+    if (!isWrite || !rel.includes(path.sep)) return;
+    proj = path.join(S.root, rel.split(path.sep)[0]);
+    if (fs.existsSync(proj)) return;
+  } else if (isInside(p, S.home)) {
+    const rel = path.relative(S.home, p);
+    proj = rel.includes(path.sep) ? path.join(S.home, rel.split(path.sep)[0]) : S.home;
+  } else proj = path.dirname(p);
+  if (proj !== S.root) setTimeout(() => { setRoot(proj, true); requestRender(); }, 300);
+}
+
+// ─────────────── /resume: conversaciones anteriores ───────────────
+function listSessions() {
+  const base = path.join(require('os').homedir(), '.claude', 'projects');
+  const files = [];
+  for (const d of readDir(base)) {
+    if (!d.isDirectory()) continue;
+    for (const f of readDir(path.join(base, d.name))) {
+      if (!f.name.endsWith('.jsonl')) continue;
+      const p = path.join(base, d.name, f.name);
+      try { files.push({ p, t: fs.statSync(p).mtimeMs }); } catch {}
+    }
+  }
+  files.sort((a, b) => b.t - a.t);
+  const out = [];
+  for (const f of files.slice(0, 60)) {
+    let cwd = '', title = '', summary = '';
+    try {
+      const fd = fs.openSync(f.p, 'r'), chunk = Buffer.alloc(256 * 1024);
+      const n = fs.readSync(fd, chunk, 0, chunk.length, 0); fs.closeSync(fd);
+      for (const line of chunk.toString('utf8', 0, n).split('\n')) {
+        let j; try { j = JSON.parse(line); } catch { continue; }
+        if (j.cwd && !cwd) cwd = j.cwd;
+        if (j.type === 'summary' && j.summary) summary = j.summary;
+        if (!title && j.type === 'user' && j.message) {
+          const c = j.message.content;
+          const t = typeof c === 'string' ? c : (Array.isArray(c) ? (c.find(x => x.type === 'text') || {}).text : '');
+          if (t && !t.startsWith('<') && !t.startsWith('[IDE')) title = t;
+          else if (t && t.startsWith('[IDE')) title = t.replace(/^\[IDE[^\]]*\]\s*/, '');
+        }
+        if (cwd && title) break;
+      }
+    } catch { continue; }
+    if (!cwd || !(title || summary)) continue;
+    out.push({ id: path.basename(f.p, '.jsonl'), file: f.p, cwd, t: f.t, title: (summary || title).replace(/\s+/g, ' ').trim() });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
+}
+function loadHistory(file) {
+  const msgs = [];
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      let j; try { j = JSON.parse(line); } catch { continue; }
+      if (!j.message || j.isSidechain) continue;
+      const c = j.message.content;
+      if (j.type === 'user') {
+        const t = typeof c === 'string' ? c : (Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : '');
+        if (t && !t.startsWith('<')) msgs.push({ role: 'user', text: t.replace(/^\[IDE[^\]]*\]\s*/, '') });
+      } else if (j.type === 'assistant' && Array.isArray(c)) {
+        for (const x of c) {
+          if (x.type === 'text' && x.text) msgs.push({ role: 'assistant', text: x.text });
+          else if (x.type === 'tool_use') msgs.push({ role: 'tool', text: toolSummary(x) });
+        }
+      }
+    }
+  } catch {}
+  return msgs.slice(-200);
+}
+function openResume() {
+  const items = listSessions();
+  if (!items.length) return flash('No encontré conversaciones anteriores');
+  S.picker = { items, sel: 0 };
+  S.chat = true; S.focus = 'chat';
+}
+function pickSession(it) {
+  S.picker = null;
+  CH.session = it.id; CH.scroll = 0;
+  CH.msgs = loadHistory(it.file);
+  CH.msgs.push({ role: 'tool', text: `Conversación retomada · ${it.cwd}` });
+  if (fs.existsSync(it.cwd)) { S.home = it.cwd; if (it.cwd !== S.root) setRoot(it.cwd, true); }
+}
+function openFullClaude(text) {
+  leaveScreen();
+  process.stdin.setRawMode(false);
+  const a = [];
+  if (CH.session) a.push('--resume', CH.session);
+  if (CH.model) a.push('--model', CH.model);
+  for (const d of extraDirs()) a.push('--add-dir', quote(d));
+  if (text) a.push(quote(text));
+  process.stdout.write(`${fg(C.accent)}${B}◆ Claude Code completo · escribe /exit para volver a CLI Claude${R}\n\n`);
+  try { spawnSync('claude', a, { cwd: S.home, stdio: 'inherit', shell: true }); } catch {}
+  process.stdin.setRawMode(true);
+  enterScreen();
+  CH.msgs.push({ role: 'tool', text: `Volviste de Claude Code${text ? ' (' + text + ')' : ''}` });
+  reloadFromDisk();
+}
+const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
+function chatPush(role, text) {
+  const last = CH.msgs[CH.msgs.length - 1];
+  if (role === 'assistant' && last && last.role === 'assistant') last.text += text;
+  else CH.msgs.push({ role, text });
+}
+function toolSummary(c) {
+  const i = c.input || {};
+  let arg = i.file_path ? path.relative(S.root, i.file_path) : (i.command || i.pattern || i.url || i.query || i.description || '');
+  return `${c.name} ${String(arg).replace(/\s+/g, ' ')}`.slice(0, 300);
+}
+function onClaudeEvent(e) {
+  if (e.session_id) CH.session = e.session_id;
+  if (e.parent_tool_use_id) return;
+  if (e.type === 'stream_event') {
+    const ev = e.event;
+    if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') { chatPush('assistant', ev.delta.text); CH.status = 'escribiendo'; }
+    else if (ev.type === 'content_block_start' && ev.content_block && ev.content_block.type === 'tool_use') CH.status = 'usando ' + ev.content_block.name;
+    else if (ev.type === 'content_block_start' && ev.content_block && ev.content_block.type === 'thinking') CH.status = 'pensando';
+  } else if (e.type === 'assistant' && e.message) {
+    for (const c of e.message.content || []) if (c.type === 'tool_use') {
+      CH.msgs.push({ role: 'tool', text: toolSummary(c) });
+      const fp = c.input && (c.input.file_path || c.input.path);
+      if (fp && /^(Write|Edit|MultiEdit|NotebookEdit|Read)$/.test(c.name)) followProject(path.resolve(S.home, fp), c.name === 'Write');
+      if (fp && /^(Write|Edit|MultiEdit)$/.test(c.name)) {
+        const i = c.input;
+        const snippet = i.new_string || (i.edits && i.edits[0] && i.edits[0].new_string) || '';
+        CH.pending[c.id] = { p: path.resolve(S.home, fp), snippet };
+      }
+    }
+  } else if (e.type === 'user' && e.message && Array.isArray(e.message.content)) {
+    for (const c of e.message.content) {
+      const pend = c.type === 'tool_result' && CH.pending[c.tool_use_id];
+      if (!pend) continue;
+      delete CH.pending[c.tool_use_id];
+      reloadFromDisk();
+      if (!c.is_error) showInEditor(pend.p, pend.snippet);
+    }
+  } else if (e.type === 'result') {
+    CH.gotResult = true;
+    if (e.is_error) CH.msgs.push({ role: 'error', text: String(e.result || 'Error') });
+    const den = (e.permission_denials || []).map(d => d.tool_name);
+    if (den.length) CH.msgs.push({ role: 'error', text: `Sin permiso para: ${[...new Set(den)].join(', ')} · escribe /permisos para dejarme ejecutar comandos` });
+  }
+}
+function sendChat() {
+  const text = CH.input.trim();
+  if (!text || CH.proc) return;
+  CH.input = ''; CH.scroll = 0;
+  if (text.startsWith('/')) {
+    const cmd = text.split(/\s+/)[0].toLowerCase(), arg = text.slice(cmd.length).trim();
+    switch (cmd) {
+      case '/nuevo': case '/clear': CH.msgs = []; CH.session = null; return flash('Conversación nueva');
+      case '/permisos':
+        CH.mode = CH.mode === 'acceptEdits' ? 'bypassPermissions' : 'acceptEdits';
+        return flash(CH.mode === 'acceptEdits' ? 'Modo: edito archivos, no ejecuto comandos' : 'Modo: edito archivos y ejecuto comandos sin preguntar');
+      case '/modelo': CH.model = arg || null; return flash(`Modelo: ${CH.model || 'el predeterminado'}`);
+      case '/add-dir': {
+        if (!arg) return flash('Uso: /add-dir E:\\');
+        CH.dirs.push(path.resolve(S.root, arg)); return flash(`✓ Ahora puedo trabajar en ${path.resolve(S.root, arg)}`);
+      }
+      case '/proyecto': {
+        const p = path.resolve(S.root, arg || '.');
+        if (!fs.existsSync(p) || !fs.statSync(p).isDirectory()) return flash('✗ Esa carpeta no existe');
+        return setRoot(p, true);
+      }
+      case '/volver': return goBack();
+      case '/resume': case '/continuar': return openResume();
+      case '/claude': return openFullClaude('');
+      default: return openFullClaude(text);
+    }
+  }
+  CH.msgs.push({ role: 'user', text });
+  const b = buf();
+  const ctx = `[IDE: proyecto abierto en el explorador "${S.root}"` + (b ? `, archivo abierto "${b.path}", cursor en la línea ${b.cy + 1}${b.dirty ? ', con cambios sin guardar' : ''}` : '') + ']\n\n';
+  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', CH.mode];
+  if (CH.session) args.push('--resume', CH.session);
+  if (CH.model) args.push('--model', CH.model);
+  for (const d of extraDirs()) args.push('--add-dir', quote(d));
+  let p;
+  try { p = spawn('claude', args, { cwd: S.home, shell: true, windowsHide: true }); }
+  catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
+  CH.proc = p; CH.status = 'pensando'; CH.gotResult = false;
+  p.stdin.end(ctx + text);
+  p.stdout.setEncoding('utf8');
+  let acc = '', err = '';
+  p.stdout.on('data', d => {
+    acc += d;
+    let i;
+    while ((i = acc.indexOf('\n')) >= 0) {
+      const line = acc.slice(0, i); acc = acc.slice(i + 1);
+      if (line.trim()) { try { onClaudeEvent(JSON.parse(line)); } catch {} }
+    }
+    requestRender();
+  });
+  p.stderr.on('data', d => { err += d; });
+  p.on('error', e => { CH.msgs.push({ role: 'error', text: 'No pude iniciar claude: ' + e.message }); });
+  p.on('close', code => {
+    if (CH.proc !== p) return;
+    CH.proc = null; CH.status = '';
+    if (code && !CH.gotResult) CH.msgs.push({ role: 'error', text: err.trim().split('\n').slice(-3).join(' ') || `claude terminó con código ${code}` });
+    reloadFromDisk(); requestRender();
+  });
+}
+function cancelChat() {
+  const p = CH.proc;
+  if (!p) return;
+  CH.proc = null; CH.status = '';
+  try { process.platform === 'win32' ? spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F']) : p.kill(); } catch {}
+  CH.msgs.push({ role: 'error', text: 'Cancelado' });
+  reloadFromDisk();
+}
+function reloadFromDisk() {
+  for (const b of S.bufs) {
+    if (b.dirty || !fs.existsSync(b.path)) continue;
+    try {
+      let t = fs.readFileSync(b.path, 'utf8');
+      if (t.charCodeAt(0) === 0xfeff) t = t.slice(1);
+      const lines = t.split(/\r?\n/);
+      if (lines.join('\n') !== b.lines.join('\n')) { b.undo.push({ lines: b.lines, cx: b.cx, cy: b.cy }); b.lines = lines; }
+    } catch {}
+  }
+  buildTree(); S.files = null;
+}
+setInterval(() => { if (CH.proc) { CH.tick++; requestRender(); } }, 120).unref();
+function wrap(text, width) {
+  const out = [];
+  for (const para of text.replace(/\t/g, '  ').split('\n')) {
+    let line = '';
+    for (const wd of para.split(/(\s+)/)) {
+      if ((line + wd).length > width) {
+        if (line.trim()) out.push(line.trimEnd());
+        line = wd.trimStart();
+        while (line.length > width) { out.push(line.slice(0, width)); line = line.slice(width); }
+      } else line += wd;
+    }
+    out.push(line);
+  }
+  return out;
+}
+function chatLines(width) {
+  const P = R + bg(C.panel), rows = [], tw = Math.max(8, width - 3);
+  if (S.picker) {
+    rows.push([' Retomar conversación', P + fg(C.accent) + B], [' ↑↓ elegir · Enter abrir · Esc cancelar', P + fg(C.gutter)], ['', P]);
+    S.picker.items.forEach((it, i) => {
+      const on = i === S.picker.sel, st = R + bg(on ? C.selF : C.panel);
+      rows.push([(on ? ' ▸ ' : '   ') + it.title.slice(0, tw - 3), st + fg(on ? C.fg : [190, 190, 184]) + (on ? B : '')]);
+      rows.push([`     ${path.basename(it.cwd) || it.cwd} · hace ${ago(it.t)}`.slice(0, width), st + fg(C.dim)]);
+    });
+    const sel = S.picker.sel * 2 + 4, body = dims().H - 3;
+    return rows.slice(0, Math.max(body, sel + 2)).slice(Math.max(0, sel + 2 - body));
+  }
+  if (!CH.msgs.length) {
+    rows.push(['', P], [' Hola 👋 Soy Claude.', P + fg(C.accent) + B], ['', P]);
+    for (const l of wrap('Pídeme lo que quieras sobre tu proyecto: explicar código, arreglar errores, crear archivos o refactorizar. Veo el archivo que tienes abierto.', tw)) rows.push([' ' + l, P + fg(C.fg)]);
+    rows.push(['', P], [' /resume    seguir un proyecto anterior', P + fg(C.dim)], [' /nuevo     conversación nueva', P + fg(C.dim)], [' /          ver todos los comandos', P + fg(C.dim)]);
+    return rows.concat(paletteRows(width));
+  }
+  let prev = null;
+  for (const m of CH.msgs) {
+    if (m.role === 'user') {
+      rows.push(['', P], [' Tú', P + fg(C.accent) + B]);
+      for (const l of wrap(m.text, tw)) rows.push(['  ' + l, P + fg(C.fg)]);
+    } else if (m.role === 'assistant') {
+      if (prev === 'user') rows.push(['', P], [' ◆ Claude', P + fg(C.accent) + B]);
+      let code = false;
+      for (const raw of m.text.replace(/^\n+/, '').split('\n')) {
+        if (/^\s*```/.test(raw)) { code = !code; rows.push(['  ' + '─'.repeat(Math.min(tw, 20)), P + fg(C.guide)]); continue; }
+        const st = code ? fg(C.str) : /^#+\s/.test(raw) ? fg(C.accent) + B : fg([205, 205, 198]);
+        const clean = code ? raw : raw.replace(/\*\*/g, '').replace(/^#+\s/, '');
+        for (const l of wrap(clean, tw)) rows.push(['  ' + l, P + st]);
+      }
+    } else if (m.role === 'tool') {
+      wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  › ') + l, P + fg(C.dim)]));
+    } else wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ✗ ') + l, P + fg(C.key)]));
+    prev = m.role === 'tool' ? prev : m.role;
+  }
+  if (CH.proc) rows.push(['', P], ['  ' + SPIN[CH.tick % SPIN.length] + ' ' + CH.status + '…', P + fg(C.accent)]);
+  return rows.concat(paletteRows(width));
+}
+function paletteMatches() {
+  if (S.focus !== 'chat' || !/^\/\S*$/.test(CH.input)) return [];
+  const q = CH.input.toLowerCase();
+  return CMDS.filter(([c]) => c.startsWith(q));
+}
+function paletteRows(width) {
+  const m = paletteMatches();
+  if (!m.length) return [];
+  const P = R + bg(C.bar);
+  return [['', R + bg(C.panel)], ...m.slice(0, 10).map(([c, d], i) =>
+    [` ${c.padEnd(17)}${d}`.padEnd(width).slice(0, width), P + fg(i === 0 ? C.accent : C.dim) + (i === 0 ? B : '')]),
+    [' Tab completa · Enter ejecuta', R + bg(C.panel) + fg(C.gutter)]];
+}
+function chatRow(r, cw, H, lines) {
+  const P = R + bg(C.panel);
+  if (r === 0) {
+    const focus = S.focus === 'chat';
+    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [CH.mode === 'acceptEdits' ? '· edita archivos' : '· edita y ejecuta', P + fg(C.dim)]], cw, P);
+  }
+  const body = H - 3;
+  if (r <= body) {
+    const start = Math.max(0, lines.length - body - CH.scroll);
+    const L = lines[start + r - 1];
+    return L ? seg([L], cw, P) : seg([], cw, P);
+  }
+  if (r === H - 2) return seg([['─'.repeat(cw), P + fg(C.border)]], cw, P);
+  const room = cw - 4, inp = CH.input.replace(/\n/g, ' ');
+  const shown = inp.length > room ? '…' + inp.slice(inp.length - room + 1) : inp;
+  if (!inp && S.focus !== 'chat') return seg([[' ❯ ', P + fg(C.dim)], ['Ctrl+L para hablar con Claude', P + fg(C.gutter)]], cw, P);
+  return seg([[' ❯ ', P + fg(C.accent) + B], [shown, P + fg(C.fg)]], cw, P);
+}
+function chatKey(str, k) {
+  if (S.picker) {
+    const P = S.picker;
+    if (k.name === 'up') P.sel = Math.max(0, P.sel - 1);
+    else if (k.name === 'down') P.sel = Math.min(P.items.length - 1, P.sel + 1);
+    else if (k.name === 'return' || k.name === 'enter') pickSession(P.items[P.sel]);
+    return;
+  }
+  switch (k.name) {
+    case 'return': case 'enter':
+      if (S.pasting) CH.input += '\n';
+      else { const m = paletteMatches(); if (m.length && !CMDS.some(([c]) => c === CH.input)) CH.input = m[0][0]; sendChat(); }
+      return;
+    case 'tab': { const m = paletteMatches(); if (m.length) CH.input = m[0][0] + ' '; return; }
+    case 'backspace': CH.input = CH.input.slice(0, -1); return;
+    case 'up': CH.scroll += 2; return;
+    case 'down': CH.scroll = Math.max(0, CH.scroll - 2); return;
+    case 'pageup': CH.scroll += dims().H - 5; return;
+    case 'pagedown': CH.scroll = Math.max(0, CH.scroll - (dims().H - 5)); return;
+  }
+  if (k.ctrl && k.name === 'u') { CH.input = ''; return; }
+  if (isPrintable(str, k) || (S.pasting && str === '\t')) CH.input += str;
+}
+function edGeom(b, ew) { const gw = Math.max(3, String(b.lines.length).length) + 3; return { gw, tw: Math.max(1, ew - gw) }; }
+
+// ─────────────────────── explorador ───────────────────────
+const IGNORE = new Set(['node_modules', '.git', '__pycache__', '.venv', 'venv', '.next', '.cache', '$RECYCLE.BIN', 'System Volume Information']);
+function readDir(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter(d => !IGNORE.has(d.name))
+      .sort((a, b) => (b.isDirectory() - a.isDirectory()) || a.name.localeCompare(b.name));
+  } catch { return []; }
+}
+function buildTree() {
+  const out = [];
+  const walk = (dir, d) => {
+    for (const e of readDir(dir)) {
+      const p = path.join(dir, e.name), isDir = e.isDirectory();
+      out.push({ p, name: e.name, d, isDir });
+      if (isDir && S.expanded.has(p)) walk(p, d + 1);
+    }
+  };
+  walk(S.root, 0);
+  S.tree = out;
+  S.tsel = clamp(S.tsel, 0, Math.max(0, out.length - 1));
+}
+function toggleDir(p) { S.expanded.has(p) ? S.expanded.delete(p) : S.expanded.add(p); buildTree(); }
+function reveal(p) {
+  let d = path.dirname(p);
+  while (d.startsWith(S.root) && d !== S.root) { S.expanded.add(d); const n = path.dirname(d); if (n === d) break; d = n; }
+  buildTree();
+  const i = S.tree.findIndex(t => t.p === p);
+  if (i >= 0) S.tsel = i;
+}
+function indexFiles() {
+  const out = [];
+  const walk = (d, depth) => {
+    if (out.length > 8000 || depth > 12) return;
+    for (const e of readDir(d)) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p, depth + 1); else out.push(path.relative(S.root, p));
+    }
+  };
+  walk(S.root, 0);
+  return out;
+}
+function bestMatch(q) {
+  q = q.toLowerCase().trim();
+  if (!q) return null;
+  let best = null, bs = Infinity;
+  for (const f of S.files) {
+    const fl = f.toLowerCase(), base = path.basename(fl);
+    let s;
+    if (base.startsWith(q)) s = 0; else if (base.includes(q)) s = 1; else if (fl.includes(q)) s = 2;
+    else { let j = 0; for (let i = 0; i < fl.length && j < q.length; i++) if (fl[i] === q[j]) j++; s = j === q.length ? 3 : -1; }
+    if (s < 0) continue;
+    s += fl.length / 10000;
+    if (s < bs) { bs = s; best = f; }
+  }
+  return best;
+}
+
+// ──────────────────────── buffers ────────────────────────
+function openFile(p) {
+  p = path.resolve(p);
+  const i = S.bufs.findIndex(b => b.path === p);
+  if (i >= 0) { S.cur = i; S.focus = 'editor'; S.help = false; return; }
+  let text = '';
+  if (fs.existsSync(p)) {
+    if (fs.statSync(p).size > 5 * 1024 * 1024) return flash('✗ Archivo demasiado grande (más de 5 MB)');
+    const raw = fs.readFileSync(p);
+    if (raw.subarray(0, 8000).includes(0)) return flash('✗ Es un archivo binario, no se puede editar aquí');
+    text = raw.toString('utf8');
+  }
+  const bom = text.charCodeAt(0) === 0xfeff;
+  if (bom) text = text.slice(1);
+  const lines = text.split(/\r?\n/);
+  const ext = path.extname(p).slice(1).toLowerCase();
+  let unit = ext === 'py' ? '    ' : '  ';
+  for (const l of lines) {
+    if (/^\t/.test(l)) { unit = '\t'; break; }
+    const m = l.match(/^( +)\S/);
+    if (m && (m[1].length === 2 || m[1].length === 4)) { unit = m[1]; break; }
+  }
+  S.bufs.push({ path: p, lines, eol: text.includes('\r\n') ? '\r\n' : '\n', bom, ext, unit, lang: LANGS[ext] || null,
+    cx: 0, cy: 0, sx: 0, sy: 0, want: 0, dirty: false, undo: [], redo: [], lastKind: '', lastEdit: 0 });
+  S.cur = S.bufs.length - 1; S.focus = 'editor'; S.help = false;
+}
+function save() {
+  const b = buf();
+  if (!b) return;
+  try {
+    fs.mkdirSync(path.dirname(b.path), { recursive: true });
+    fs.writeFileSync(b.path, (b.bom ? '﻿' : '') + b.lines.join(b.eol));
+    b.dirty = false;
+    flash(`✓ Guardado ${path.basename(b.path)}`);
+    if (!S.tree.some(t => t.p === b.path)) { buildTree(); S.files = null; }
+  } catch (e) { flash('✗ ' + e.message); }
+}
+function closeTab() {
+  const b = buf();
+  if (!b) return;
+  if (b.dirty && !S.closeArmed) { S.closeArmed = true; return flash('Cambios sin guardar · Ctrl+W otra vez para cerrar sin guardar'); }
+  S.bufs.splice(S.cur, 1);
+  S.cur = Math.min(S.cur, S.bufs.length - 1);
+  if (S.cur < 0) S.focus = 'tree';
+  S.match = null;
+}
+
+// ─────────────────────── edición ───────────────────────
+function snap(b, kind) {
+  if (S.pasting) kind = 'paste';
+  const now = Date.now();
+  if (kind !== b.lastKind || now - b.lastEdit > 1200 || kind === 'x') {
+    b.undo.push({ lines: b.lines.slice(), cx: b.cx, cy: b.cy });
+    if (b.undo.length > 500) b.undo.shift();
+    b.redo = [];
+  }
+  b.lastKind = kind; b.lastEdit = now; b.dirty = true; S.match = null;
+}
+function undo(b, redo) {
+  const from = redo ? b.redo : b.undo, to = redo ? b.undo : b.redo;
+  const s = from.pop();
+  if (!s) return flash(redo ? 'Nada que rehacer' : 'Nada que deshacer');
+  to.push({ lines: b.lines.slice(), cx: b.cx, cy: b.cy });
+  Object.assign(b, { lines: s.lines, cx: s.cx, cy: s.cy, want: s.cx, dirty: true, lastKind: '' });
+}
+function insert(b, str) {
+  snap(b, 'type');
+  let line = b.lines[b.cy];
+  if (!S.pasting && str.length === 1 && '}])'.includes(str) && /^[\t ]+$/.test(line.slice(0, b.cx)) && line.slice(0, b.cx).endsWith(b.unit)) {
+    line = line.slice(0, b.cx - b.unit.length) + line.slice(b.cx);
+    b.cx -= b.unit.length;
+  }
+  b.lines[b.cy] = line.slice(0, b.cx) + str + line.slice(b.cx);
+  b.cx += str.length; b.want = b.cx;
+}
+function newline(b) {
+  snap(b, 'nl');
+  const line = b.lines[b.cy], before = line.slice(0, b.cx), after = line.slice(b.cx);
+  const ind = S.pasting ? '' : before.match(/^[\t ]*/)[0];
+  const pc = before.trimEnd().slice(-1);
+  const extra = !S.pasting && pc && ('{[('.includes(pc) || (pc === ':' && b.ext === 'py')) ? b.unit : '';
+  const rest = S.pasting ? after : after.trimStart();
+  b.lines[b.cy] = before;
+  if (extra && rest && '}])'.includes(rest[0])) b.lines.splice(b.cy + 1, 0, ind + extra, ind + rest);
+  else b.lines.splice(b.cy + 1, 0, ind + extra + rest);
+  b.cy++; b.cx = (ind + extra).length; b.want = b.cx;
+}
+function backspace(b) {
+  if (b.cx > 0) {
+    snap(b, 'del');
+    const line = b.lines[b.cy], before = line.slice(0, b.cx);
+    let n = 1;
+    if (!S.pasting && b.unit !== '\t' && /^ +$/.test(before)) n = ((before.length - 1) % b.unit.length) + 1;
+    else if (/[\udc00-\udfff]/.test(line[b.cx - 1]) && b.cx > 1) n = 2;
+    b.lines[b.cy] = line.slice(0, b.cx - n) + line.slice(b.cx);
+    b.cx -= n;
+  } else if (b.cy > 0) {
+    snap(b, 'del');
+    const prev = b.lines[b.cy - 1];
+    b.lines[b.cy - 1] = prev + b.lines[b.cy];
+    b.lines.splice(b.cy, 1);
+    b.cy--; b.cx = prev.length;
+  }
+  b.want = b.cx;
+}
+function del(b) {
+  const line = b.lines[b.cy];
+  if (b.cx < line.length) { snap(b, 'del'); b.lines[b.cy] = line.slice(0, b.cx) + line.slice(b.cx + 1); }
+  else if (b.cy < b.lines.length - 1) { snap(b, 'del'); b.lines[b.cy] = line + b.lines[b.cy + 1]; b.lines.splice(b.cy + 1, 1); }
+}
+function vert(b, dy) { b.cy = clamp(b.cy + dy, 0, b.lines.length - 1); b.cx = Math.min(b.want, b.lines[b.cy].length); }
+function horiz(b, dx) {
+  if (dx < 0) { if (b.cx > 0) b.cx--; else if (b.cy > 0) { b.cy--; b.cx = b.lines[b.cy].length; } }
+  else { if (b.cx < b.lines[b.cy].length) b.cx++; else if (b.cy < b.lines.length - 1) { b.cy++; b.cx = 0; } }
+  b.want = b.cx;
+}
+function word(b, dir) {
+  const line = b.lines[b.cy];
+  if (dir < 0) {
+    if (b.cx === 0) return horiz(b, -1);
+    let i = b.cx;
+    while (i > 0 && /\s/.test(line[i - 1])) i--;
+    const w = /\w/.test(line[i - 1] || '');
+    while (i > 0 && /\w/.test(line[i - 1]) === w && !/\s/.test(line[i - 1])) i--;
+    b.cx = i;
+  } else {
+    if (b.cx >= line.length) return horiz(b, 1);
+    let i = b.cx;
+    const w = /\w/.test(line[i]);
+    while (i < line.length && /\w/.test(line[i]) === w && !/\s/.test(line[i])) i++;
+    while (i < line.length && /\s/.test(line[i])) i++;
+    b.cx = i;
+  }
+  b.want = b.cx;
+}
+function moveLine(b, dir) {
+  const j = b.cy + dir;
+  if (j < 0 || j >= b.lines.length) return;
+  snap(b, 'x');
+  [b.lines[b.cy], b.lines[j]] = [b.lines[j], b.lines[b.cy]];
+  b.cy = j;
+}
+function findNext(q, skip) {
+  const b = buf();
+  if (!b || !q) return;
+  const ql = q.toLowerCase(), n = b.lines.length;
+  for (let k = 0; k <= n; k++) {
+    const y = (b.cy + k) % n;
+    const i = b.lines[y].toLowerCase().indexOf(ql, k === 0 ? b.cx + (skip ? 1 : 0) : 0);
+    if (i >= 0) { b.cy = y; b.cx = i; b.want = i; S.match = { b, y, x: i, len: q.length }; return; }
+  }
+  S.match = null;
+  flash(`Sin resultados para "${q}"`);
+}
+function ensureVisible(b) {
+  const { H, ew } = dims(), { tw } = edGeom(b, ew);
+  b.cy = clamp(b.cy, 0, b.lines.length - 1);
+  b.cx = clamp(b.cx, 0, b.lines[b.cy].length);
+  if (b.cy < b.sy) b.sy = b.cy;
+  if (b.cy >= b.sy + H) b.sy = b.cy - H + 1;
+  const vx = vcol(b.lines[b.cy], b.cx);
+  if (vx < b.sx) b.sx = vx;
+  if (vx >= b.sx + tw) b.sx = vx - tw + 1;
+}
+
+// ─────────────────────── ejecutar ───────────────────────
+function enterScreen() { process.stdout.write('\x1b]0;CLI Claude\x07\x1b[?1049h\x1b[?2004h\x1b[6 q'); }
+function leaveScreen() { process.stdout.write('\x1b[0m\x1b[?2004l\x1b[0 q\x1b[?25h\x1b[?1049l'); }
+function runCommand(cmd, cwd) {
+  leaveScreen();
+  process.stdin.setRawMode(false);
+  process.stdout.write(`${fg(C.accent)}${B}❯ ${cmd}${R}\n\n`);
+  let st;
+  try { st = spawnSync(cmd, { cwd, stdio: 'inherit', shell: true }).status; } catch (e) { st = e.message; }
+  process.stdout.write(`\n${fg(C.dim)}── terminó (código ${st}) · presiona cualquier tecla para volver al editor ──${R}`);
+  process.stdin.setRawMode(true);
+  S.waitKey = true; S.files = null;
+  buildTree();
+}
+function runFile() {
+  const b = buf();
+  if (!b) return flash('Abre un archivo para ejecutarlo');
+  if (b.dirty) save();
+  const f = `"${b.path}"`;
+  const opener = process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+  const cmd = {
+    js: `node ${f}`, mjs: `node ${f}`, cjs: `node ${f}`, ts: `npx -y tsx ${f}`, py: `python ${f}`, sh: `bash ${f}`,
+    ps1: `powershell -NoProfile -ExecutionPolicy Bypass -File ${f}`, bat: f, cmd: f, go: `go run ${f}`, rb: `ruby ${f}`,
+    php: `php ${f}`, java: `java ${f}`, lua: `lua ${f}`, html: `${opener} ${f}`, htm: `${opener} ${f}`,
+  }[b.ext];
+  if (!cmd) return flash(`No sé cómo ejecutar .${b.ext} · usa Ctrl+T para escribir el comando`);
+  runCommand(cmd, path.dirname(b.path));
+}
+
+// ─────────────────────── prompt ───────────────────────
+function ask(label, init, onSubmit, onChange) { S.prompt = { label, value: init || '', onSubmit, onChange, hint: '' }; if (onChange) onChange(S.prompt.value); }
+const isPrintable = (str, k) => !!str && !k.ctrl && !k.meta && str[0] !== '\x1b' && !/[\x00-\x1f\x7f]/.test(str);
+function promptKey(str, k) {
+  const P = S.prompt;
+  if (k.name === 'escape') { S.prompt = null; return; }
+  if (k.name === 'return' || k.name === 'enter') { S.prompt = null; P.onSubmit(P.value); return; }
+  if (k.name === 'backspace') P.value = P.value.slice(0, -1);
+  else if (k.ctrl && k.name === 'u') P.value = '';
+  else if (isPrintable(str, k)) P.value += str;
+  else return;
+  if (P.onChange) P.onChange(P.value);
+}
+function createPath(v) {
+  if (!v.trim()) return;
+  const p = path.resolve(S.root, v);
+  try {
+    if (/[\\/]$/.test(v)) { fs.mkdirSync(p, { recursive: true }); S.expanded.add(p); reveal(p); flash('✓ Carpeta creada'); }
+    else {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      if (!fs.existsSync(p)) fs.writeFileSync(p, '');
+      reveal(p); openFile(p); flash('✓ Archivo creado');
+    }
+    S.files = null;
+  } catch (e) { flash('✗ ' + e.message); }
+}
+
+// ─────────────────────── teclado ───────────────────────
+function onKey(str, k) {
+  const name = k.name;
+  if (S.waitKey) { S.waitKey = false; enterScreen(); return; }
+  if (name === 'paste-start') { S.pasting = true; return; }
+  if (name === 'paste-end') { S.pasting = false; return; }
+  if (S.pasting && name === 'enter' && S.lastKey === 'return') { S.lastKey = ''; return; } // CRLF pegado
+  S.lastKey = name;
+  if (!(k.ctrl && name === 'q')) S.quitArmed = false;
+  if (!(k.ctrl && name === 'w')) S.closeArmed = false;
+  if (S.prompt) return promptKey(str, k);
+  const b = buf();
+
+  if (k.ctrl && !k.meta && name && name.length === 1) {
+    if (S.focus === 'chat' && 'zydcxv'.includes(name)) return;
+    switch (name) {
+      case 'q':
+        if (S.bufs.some(x => x.dirty) && !S.quitArmed) { S.quitArmed = true; return flash('Hay cambios sin guardar · Ctrl+Q otra vez para salir'); }
+        leaveScreen(); process.exit(0);
+      case 's': return save();
+      case 'b': S.sidebar = !S.sidebar; if (!S.sidebar && b) S.focus = 'editor'; return;
+      case 'e': {
+        const order = ['tree', b ? 'editor' : null, S.chat ? 'chat' : null].filter(Boolean);
+        S.focus = order[(order.indexOf(S.focus) + 1) % order.length];
+        if (S.focus === 'tree') S.sidebar = true;
+        return;
+      }
+      case 'l':
+        if (S.chat && S.focus === 'chat') { S.chat = false; S.focus = b ? 'editor' : 'tree'; }
+        else { S.chat = true; S.focus = 'chat'; }
+        return;
+      case 'w': return closeTab();
+      case 'r': return runFile();
+      case 't': return ask('$ ', S.lastCmd, v => { if (v.trim()) { S.lastCmd = v; runCommand(v, S.root); } });
+      case 'n': {
+        const it = S.tree[S.tsel];
+        const base = it ? (it.isDir ? it.p : path.dirname(it.p)) : S.root;
+        const rel = path.relative(S.root, base);
+        return ask('Nuevo (termina en / para carpeta): ', rel ? rel + path.sep : '', createPath);
+      }
+      case 'o': return ask('Abrir ruta: ', '', v => {
+        if (!v.trim()) return;
+        const p = path.resolve(S.root, v.trim());
+        if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
+          setRoot(p, true); S.focus = 'tree';
+        } else { openFile(p); reveal(p); }
+      });
+      case 'p':
+        if (!S.files) S.files = indexFiles();
+        return ask('Ir a archivo: ', '', v => {
+          const f = bestMatch(v);
+          if (!f) return flash('Sin coincidencias');
+          const p = path.join(S.root, f); openFile(p); reveal(p);
+        }, v => { S.prompt.hint = bestMatch(v) || (v ? 'sin coincidencias' : 'escribe parte del nombre'); });
+      case 'f': if (b) ask('Buscar: ', S.search, v => { S.search = v; findNext(v, false); }); return;
+      case 'g': if (b) ask('Ir a línea: ', '', v => { const n = parseInt(v, 10); if (n) { b.cy = clamp(n - 1, 0, b.lines.length - 1); b.cx = 0; b.want = 0; S.focus = 'editor'; } }); return;
+      case 'z': if (b) undo(b, false); return;
+      case 'y': if (b) undo(b, true); return;
+      case 'd': if (b) { snap(b, 'x'); b.lines.splice(b.cy + 1, 0, b.lines[b.cy]); b.cy++; } return;
+      case 'c': if (b) { S.clip = b.lines[b.cy]; flash('Línea copiada'); } return;
+      case 'x': if (b) {
+        S.clip = b.lines[b.cy]; snap(b, 'x');
+        if (b.lines.length > 1) b.lines.splice(b.cy, 1); else b.lines[0] = '';
+        b.cx = 0; b.want = 0;
+      } return;
+      case 'v': if (b && S.clip !== null) { snap(b, 'x'); b.lines.splice(b.cy, 0, S.clip); b.cy++; } return;
+    }
+  }
+  if (name === 'f1') { S.help = !S.help; return; }
+  if (name === 'f3') return findNext(S.search, true);
+  if (name === 'f5') { buildTree(); S.files = null; return flash('Explorador actualizado'); }
+  if (name === 'escape') {
+    if (S.picker) { S.picker = null; return; }
+    if (S.focus === 'chat' && CH.proc) return cancelChat();
+    if (S.focus === 'chat') { S.focus = b ? 'editor' : 'tree'; return; }
+    S.help = false; S.match = null; return;
+  }
+  if (S.focus === 'chat') return chatKey(str, k);
+  if (S.bufs.length && ((k.meta && (name === 'left' || name === 'right')) || (k.ctrl && (name === 'pageup' || name === 'pagedown')))) {
+    const d = name === 'left' || name === 'pageup' ? -1 : 1;
+    S.cur = (S.cur + d + S.bufs.length) % S.bufs.length; S.match = null; S.focus = 'editor';
+    return;
+  }
+  if (S.focus === 'tree') return treeKey(str, k);
+  if (b && !S.help) editorKey(str, k, b);
+}
+
+function treeKey(str, k) {
+  if (k.name === 'backspace') return goBack();
+  const T = S.tree;
+  if (!T.length) return;
+  const it = T[S.tsel], { H } = dims();
+  switch (k.name) {
+    case 'up': S.tsel = Math.max(0, S.tsel - 1); break;
+    case 'down': S.tsel = Math.min(T.length - 1, S.tsel + 1); break;
+    case 'pageup': S.tsel = Math.max(0, S.tsel - (H - 1)); break;
+    case 'pagedown': S.tsel = Math.min(T.length - 1, S.tsel + (H - 1)); break;
+    case 'home': S.tsel = 0; break;
+    case 'end': S.tsel = T.length - 1; break;
+    case 'return': case 'enter': case 'space': case 'right':
+      if (it.isDir) { if (k.name === 'right' && S.expanded.has(it.p)) S.tsel = Math.min(T.length - 1, S.tsel + 1); else toggleDir(it.p); }
+      else { openFile(it.p); if (k.name !== 'return' && k.name !== 'enter') S.focus = 'tree'; }
+      break;
+    case 'left':
+      if (it.isDir && S.expanded.has(it.p)) toggleDir(it.p);
+      else { const i = T.findIndex(x => x.p === path.dirname(it.p)); if (i >= 0) S.tsel = i; }
+      break;
+    default:
+      if (isPrintable(str, k)) {
+        const ch = str.toLowerCase();
+        for (let j = 1; j <= T.length; j++) {
+          const idx = (S.tsel + j) % T.length;
+          if (T[idx].name.toLowerCase().startsWith(ch)) { S.tsel = idx; break; }
+        }
+      }
+  }
+}
+
+function editorKey(str, k, b) {
+  const { H } = dims();
+  switch (k.name) {
+    case 'up': return k.meta ? moveLine(b, -1) : vert(b, -1);
+    case 'down': return k.meta ? moveLine(b, 1) : vert(b, 1);
+    case 'left': return k.ctrl ? word(b, -1) : horiz(b, -1);
+    case 'right': return k.ctrl ? word(b, 1) : horiz(b, 1);
+    case 'pageup': b.sy = Math.max(0, b.sy - H); return vert(b, -H);
+    case 'pagedown': b.sy = Math.min(Math.max(0, b.lines.length - H), b.sy + H); return vert(b, H);
+    case 'home':
+      if (k.ctrl) { b.cy = 0; b.cx = 0; }
+      else { const fi = b.lines[b.cy].search(/\S|$/); b.cx = b.cx === fi ? 0 : fi; }
+      b.want = b.cx; return;
+    case 'end':
+      if (k.ctrl) b.cy = b.lines.length - 1;
+      b.cx = b.lines[b.cy].length; b.want = b.cx; return;
+    case 'return': case 'enter': return newline(b);
+    case 'backspace': return backspace(b);
+    case 'delete': return del(b);
+    case 'tab':
+      if (k.shift) {
+        const line = b.lines[b.cy], lead = line.match(/^[\t ]*/)[0];
+        const n = lead.startsWith(b.unit) ? b.unit.length : Math.min(lead.length, 1);
+        if (n) { snap(b, 'x'); b.lines[b.cy] = line.slice(n); b.cx = Math.max(0, b.cx - n); b.want = b.cx; }
+        return;
+      }
+      if (S.pasting || b.unit === '\t') return insert(b, '\t');
+      return insert(b, ' '.repeat(b.unit.length - (b.cx % b.unit.length)));
+  }
+  if (isPrintable(str, k)) insert(b, str);
+}
+
+// ─────────────────────── dibujo ───────────────────────
+function seg(segs, width, fill) {
+  let o = '', n = 0;
+  for (const [s, st] of segs) {
+    if (n >= width) break;
+    const t = s.slice(0, width - n);
+    o += st + t; n += t.length;
+  }
+  if (n < width) o += fill + ' '.repeat(width - n);
+  return o + R;
+}
+function tabBar(w) {
+  const brand = ' ◆ CLI Claude ';
+  const segs = [[brand, R + bg(C.accent) + fg(C.dark) + B]];
+  const tabs = S.bufs.map((b, i) => {
+    const label = ` ${path.basename(b.path)}${b.dirty ? ' ●' : ''}  `;
+    return { i, label, len: label.length + 2, b };
+  });
+  let start = 0;
+  const room = w - brand.length;
+  const width = (a, z) => tabs.slice(a, z + 1).reduce((s, t) => s + t.len, 0);
+  while (start < S.cur && width(start, S.cur) > room) start++;
+  for (const t of tabs.slice(start)) {
+    const act = t.i === S.cur;
+    const tbg = act ? C.bg : C.bar;
+    segs.push([act ? '▎' : ' ', R + bg(tbg) + fg(C.accent)]);
+    segs.push(['● ', R + bg(tbg) + fg(ICON[t.b.ext] || C.dim)]);
+    segs.push([t.label.slice(1), R + bg(tbg) + fg(act ? C.fg : C.dim) + (act ? B : '')]);
+  }
+  return seg(segs, w, R + bg(C.bar));
+}
+function sideRow(r, sw) {
+  const P = R + bg(C.panel);
+  if (r === 0) return seg([[S.hist.length ? ' ‹ ' : ' ', P + fg(C.accent) + B], [(path.basename(S.root) || S.root).toUpperCase(), P + fg(C.accent) + B]], sw, P);
+  const it = S.tree[S.tscroll + r - 1];
+  if (!it) return seg([], sw, P);
+  const selected = S.tscroll + r - 1 === S.tsel;
+  const b = buf();
+  const rb = R + bg(selected ? (S.focus === 'tree' ? C.selF : C.sel) : C.panel);
+  const ext = path.extname(it.name).slice(1).toLowerCase();
+  const active = b && b.path === it.p;
+  return seg([
+    [' ' + '  '.repeat(it.d), rb],
+    [it.isDir ? (S.expanded.has(it.p) ? '▾ ' : '▸ ') : '● ', rb + fg(it.isDir ? C.dim : (ICON[ext] || C.gutter))],
+    [it.name, rb + fg(active ? C.accent : it.isDir ? C.fg : [190, 190, 184]) + (it.isDir ? B : '')],
+  ], sw, rb);
+}
+const HELP = [
+  ['Ctrl+L', 'Hablar con Claude / ocultar chat'], ['Ctrl+P', 'Buscar archivo por nombre'], ['Ctrl+N', 'Nuevo archivo o carpeta'], ['Ctrl+O', 'Abrir ruta o cambiar carpeta'],
+  ['Ctrl+S', 'Guardar'], ['Ctrl+R', 'Ejecutar archivo actual'], ['Ctrl+T', 'Correr un comando de terminal'],
+  ['Ctrl+F · F3', 'Buscar · siguiente'], ['Ctrl+G', 'Ir a línea'], ['Ctrl+Z · Ctrl+Y', 'Deshacer · rehacer'],
+  ['Ctrl+X · C · V', 'Cortar · copiar · pegar línea'], ['Ctrl+D', 'Duplicar línea'], ['Alt+↑ · Alt+↓', 'Mover línea'],
+  ['Alt+← · Alt+→', 'Cambiar de pestaña'], ['Ctrl+W', 'Cerrar pestaña'], ['Ctrl+B', 'Mostrar / ocultar explorador'],
+  ['Ctrl+E', 'Saltar entre explorador, editor y chat'], ['Backspace', 'Explorador: carpeta anterior'], ['/', 'En el chat: comandos de Claude'], ['F1', 'Mostrar / ocultar esta ayuda'], ['Ctrl+Q', 'Salir'],
+];
+function welcomeRow(r, ew, H) {
+  const P = R + bg(C.bg);
+  const lines = [
+    [['╭──────────────────────────────╮', P + fg(C.accent)]],
+    [['│     ◆  C L I   C L A U D E   │', P + fg(C.accent) + B]],
+    [['╰──────────────────────────────╯', P + fg(C.accent)]],
+    [['editor de código ligero para tu terminal', P + fg(C.dim)]],
+    [],
+    ...HELP.map(([k, d]) => [[k.padStart(16) + '   ', P + fg(C.accent) + B], [d.padEnd(32), P + fg(C.fg)]]),
+  ];
+  const top = Math.max(0, Math.floor((H - lines.length) / 2));
+  const L = lines[r - top];
+  if (!L) return seg([], ew, P);
+  const len = L.reduce((s, [t]) => s + t.length, 0);
+  return seg([[' '.repeat(Math.max(0, Math.floor((ew - len) / 2))), P], ...L], ew, P);
+}
+function editorRow(r, ew, H) {
+  const b = buf();
+  if (!b || S.help) return welcomeRow(r, ew, H);
+  const { gw, tw } = edGeom(b, ew), y = b.sy + r;
+  if (y >= b.lines.length) return R + bg(C.bg) + fg(C.guide) + '~'.padStart(gw - 2) + ' '.repeat(tw + 2);
+  const cur = y === b.cy, lbg = cur && S.focus === 'editor' ? C.line : C.bg;
+  let o = R + bg(lbg) + fg(cur ? C.accent : C.gutter) + String(y + 1).padStart(gw - 2) + '  ';
+  const raw = b.lines[y], t = expand(raw), cols = highlight(t, b.lang);
+  let mA = -1, mB = -1;
+  const m = S.match;
+  if (m && m.b === b && m.y === y) { mA = vcol(raw, m.x); mB = vcol(raw, m.x + m.len); }
+  const lead = t.match(/^ */)[0].length, uw = b.unit === '\t' ? TAB : b.unit.length;
+  let pc = null, pm = null;
+  for (let i = b.sx; i < b.sx + tw; i++) {
+    let ch = i < t.length ? t[i] : ' ', c = cols[i] || C.fg;
+    if (ch < ' ' || ch === '\x7f') { ch = '·'; c = C.key; }
+    if (i < lead && i % uw === 0 && i < t.length) { ch = '│'; c = C.guide; }
+    const inM = i >= mA && i < mB;
+    if (c !== pc || inM !== pm) { o += fg(c) + bg(inM ? C.match : lbg); pc = c; pm = inM; }
+    o += ch;
+  }
+  return o;
+}
+function statusBar(w) {
+  const b = buf();
+  const mode = S.focus === 'chat' ? ' CLAUDE ' : S.focus === 'tree' || !b ? ' EXPLORADOR ' : ' EDITOR ';
+  const segs = [[mode, R + bg(C.accent) + fg(C.dark) + B]];
+  let right = '';
+  if (b) {
+    segs.push([' ' + path.relative(S.root, b.path) + (b.dirty ? ' ●' : '') + ' ', R + bg(C.bar) + fg(C.fg)]);
+    right = `Ln ${b.cy + 1}, Col ${b.cx + 1}  ·  ${b.unit === '\t' ? 'Tabs' : 'Espacios: ' + b.unit.length}  ·  ${b.lang ? b.lang.name : 'Texto'}  ·  ${b.eol === '\r\n' ? 'CRLF' : 'LF'}  ·  UTF-8 `;
+  } else segs.push([' ' + (path.basename(S.root) || S.root) + ' ', R + bg(C.bar) + fg(C.dim)]);
+  const used = segs.reduce((s, [t]) => s + t.length, 0);
+  segs.push([' '.repeat(Math.max(1, w - used - right.length)), R + bg(C.bar)]);
+  segs.push([right, R + bg(C.bar) + fg(C.dim)]);
+  return seg(segs, w, R + bg(C.bar));
+}
+function msgBar(w) {
+  const P = R + bg(C.bg);
+  if (S.prompt) {
+    const p = S.prompt;
+    return seg([[' ' + p.label, P + fg(C.accent) + B], [p.value, P + fg(C.fg)], [p.hint ? '   → ' + p.hint : '', P + fg(C.dim)]], w, P);
+  }
+  if (S.msg && Date.now() - S.msgAt < 3500) return seg([[' ' + S.msg, P + fg(S.msg.startsWith('✗') ? C.key : C.str)]], w, P);
+  const hints = S.focus === 'chat'
+    ? [['Enter', 'enviar'], ['Esc', CH.proc ? 'detener' : 'volver'], ['↑↓', 'desplazar'], ['^E', 'foco'], ['^L', 'ocultar chat'], ['^Q', 'salir']]
+    : [['^L', 'Claude'], ['^S', 'guardar'], ['^R', 'ejecutar'], ['^T', 'terminal'], ['^P', 'archivo'], ['^F', 'buscar'], ['^E', 'foco'], ['F1', 'ayuda'], ['^Q', 'salir']];
+  return seg(hints.flatMap(([k, d]) => [[' ' + k + ' ', P + fg(C.accent) + B], [d + '  ', P + fg(C.dim)]]), w, P);
+}
+function render() {
+  renderQueued = false;
+  if (S.waitKey) return;
+  const { w, h, H, sw, ex, ew, cw } = dims();
+  const b = buf();
+  if (b) ensureVisible(b);
+  const rows = H - 1;
+  if (S.tsel < S.tscroll) S.tscroll = S.tsel;
+  if (S.tsel >= S.tscroll + rows) S.tscroll = S.tsel - rows + 1;
+  const clines = cw ? chatLines(cw) : [];
+  CH.scroll = clamp(CH.scroll, 0, Math.max(0, clines.length - (H - 3)));
+  let o = '\x1b[?25l\x1b[1;1H' + tabBar(w);
+  for (let r = 0; r < H; r++) {
+    o += `\x1b[${r + 2};1H`;
+    if (S.sidebar) o += sideRow(r, sw) + bg(C.panel) + fg(C.border) + '│';
+    o += editorRow(r, ew, H);
+    if (cw) o += bg(C.panel) + fg(S.focus === 'chat' ? C.accent : C.border) + '│' + chatRow(r, cw, H, clines);
+  }
+  o += `\x1b[${h - 1};1H` + statusBar(w) + `\x1b[${h};1H` + msgBar(w);
+  if (S.prompt) o += `\x1b[${h};${Math.min(w, S.prompt.label.length + S.prompt.value.length + 2)}H\x1b[?25h`;
+  else if (cw && S.focus === 'chat') {
+    o += `\x1b[${H + 1};${ex + ew + 2 + 3 + Math.min(CH.input.length, cw - 4)}H\x1b[?25h`;
+  } else if (b && S.focus === 'editor' && !S.help) {
+    const { gw } = edGeom(b, ew);
+    o += `\x1b[${b.cy - b.sy + 2};${ex + gw + vcol(b.lines[b.cy], b.cx) - b.sx + 1}H\x1b[?25h`;
+  }
+  process.stdout.write(o);
+}
+let renderQueued = false;
+function requestRender() { if (!renderQueued) { renderQueued = true; setImmediate(render); } }
+
+// ─────────────────────── arranque ───────────────────────
+const arg = process.argv.slice(2).find(a => !a.startsWith('-'));
+const target = path.resolve(arg || '.');
+if (fs.existsSync(target) && fs.statSync(target).isDirectory()) { S.root = target; buildTree(); }
+else { S.root = path.dirname(target); buildTree(); openFile(target); reveal(target); }
+S.home = S.root;
+S.focus = 'chat';
+
+if (SNAPSHOT) {
+  const size = (process.env.CLI_CLAUDE_SIZE || '').split('x').map(Number);
+  if (size[0]) { process.stdout.columns = size[0]; process.stdout.rows = size[1]; }
+  if (process.env.CLI_CLAUDE_FOCUS) S.focus = process.env.CLI_CLAUDE_FOCUS;
+  if (process.env.CLI_CLAUDE_INPUT) CH.input = process.env.CLI_CLAUDE_INPUT;
+  if (process.env.CLI_CLAUDE_RESUME) { openResume(); if (S.picker) { console.log('sesiones:', S.picker.items.length); pickSession(S.picker.items[0]); console.log('mensajes cargados:', CH.msgs.length, '· carpeta ok:', S.root === S.picker?.items?.[0]?.cwd || fs.existsSync(S.root)); process.exit(0); } }
+  if (process.env.CLI_CLAUDE_OPEN) { const p = path.resolve(S.root, process.env.CLI_CLAUDE_OPEN); reveal(p); openFile(p); if (process.env.CLI_CLAUDE_FOCUS) S.focus = process.env.CLI_CLAUDE_FOCUS; }
+  if (process.env.CLI_CLAUDE_ASK) {
+    CH.input = process.env.CLI_CLAUDE_ASK; sendChat();
+    const t = setInterval(() => { if (!CH.proc) { clearInterval(t); render(); process.stdout.write(R + '\n'); process.exit(0); } }, 200);
+  } else { render(); process.stdout.write(R + '\n'); process.exit(0); }
+} else startInteractive();
+
+function startInteractive() {
+readline.emitKeypressEvents(process.stdin, { escapeCodeTimeout: 50 });
+process.stdin.setRawMode(true);
+process.stdin.resume();
+process.on('SIGINT', () => {}); // Ctrl+C mientras corre un comando no debe cerrar el editor
+process.on('exit', () => { try { process.stdin.setRawMode(false); } catch {} });
+process.on('uncaughtException', e => { leaveScreen(); console.error(e); process.exit(1); });
+process.stdin.on('keypress', (str, key) => {
+  try { onKey(str, key || {}); } catch (e) { flash('✗ ' + e.message); }
+  requestRender();
+});
+process.stdout.on('resize', requestRender);
+enterScreen();
+render();
+}
