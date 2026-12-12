@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1170,7 +1170,7 @@ function launchTurn(sent, { model, addDirs = [], status = '' } = {}) {
   try { p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN }); }
   catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
   CH.proc = p; CH.status = status; CH.gotResult = false;
-  Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDSL()[Math.floor(Math.random() * WORDS.length)] });
+  Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDSL()[Math.floor(Math.random() * WORDSL().length)] });
   CH.curCp = CH.checkpoints[sent] = {};
   p.stdin.end(sent);
   p.stdout.setEncoding('utf8');
@@ -1323,7 +1323,7 @@ function chatLines(width) {
     const secs = Math.floor((Date.now() - TURN.start) / 1000);
     const time = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
     const toks = Math.round(TURN.out + TURN.est);
-    if (CH.tick % 35 === 0 && CH.tick) TURN.word = WORDSL()[Math.floor(Math.random() * WORDS.length)];
+    if (CH.tick % 35 === 0 && CH.tick) TURN.word = WORDSL()[Math.floor(Math.random() * WORDSL().length)];
     rows.push(['', P], ['  ' + '✻✶✽✢·✢✽✶'[CH.tick % 8] + ' ' + (CH.status ? CH.status[0].toUpperCase() + CH.status.slice(1) : TURN.word) + '…', P + fg(C.accent) + B]);
     rows.push([`    ${time} · ↓ ${fmtK(toks)} tokens · Esc para detener`, P + fg(C.dim)]);
   }

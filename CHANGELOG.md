@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.9.2
+- **Arreglado:** el IDE se cerraba al empezar a esperar la respuesta de Claude (error `WORDS is not defined`).
+
 ## 1.9.1
 - **Más textos en inglés:** avisos, errores, menús de cambios, terminal, control remoto y las listas de skills y modelos.
 
