@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.14.0';
+const VERSION = '1.14.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1604,8 +1604,10 @@ function mdTable(block, width, P) {
   return out;
 }
 function copyRow(label, text, P, lead = [['  ', P]]) { // fila con botón: al hacerle clic se copia `text`
-  const row = [...lead, ['⧉ ' + label, P + fg(C.dim)]];
+  const done = CH.copied && CH.copied.id === label + text && Date.now() - CH.copied.at < 2000; // recién copiado
+  const row = [...lead, done ? ['✓ ' + tr('copiado', 'copied'), P + fg(C.str) + B] : ['⧉ ' + label, P + fg(C.dim)]];
   row.copy = text;
+  row.copyId = label + text;
   return row;
 }
 const mdPlain = s => s.replace(/\*\*|`/g, '');
@@ -1792,7 +1794,7 @@ function chatRow(r, cw, H, lines) {
   if (r <= body) {
     const start = Math.max(0, lines.length - body - CH.scroll);
     const L = lines[start + r - 1];
-    (CH.shown || (CH.shown = []))[r] = L ? L.copy : undefined;
+    (CH.shown || (CH.shown = []))[r] = L && L.copy !== undefined ? { text: L.copy, id: L.copyId } : undefined;
     return L ? seg(Array.isArray(L[0]) ? L : [L], cw, P) : seg([], cw, P); // una fila puede tener varios colores
   }
   if (r === body + 1) { // línea de estado: modo + mini barra de uso
@@ -3193,8 +3195,10 @@ function onMouse(btn, x, y, release) {
   const r = y - 2;
   if (r < 0 || r >= H) return;
   if (pane === 'chat' && CH.shown && CH.shown[r] !== undefined && r <= H - 3) {
-    const text = CH.shown[r];
+    const { text, id } = CH.shown[r];
     setClipboard(text);
+    CH.copied = { id, at: Date.now() };
+    setTimeout(requestRender, 2100).unref(); // el botón vuelve a "⧉ copiar"
     flash(tr(`✓ Copiado (${text.split('\n').length} línea(s))`, `✓ Copied (${text.split('\n').length} line(s))`));
     return requestRender();
   }

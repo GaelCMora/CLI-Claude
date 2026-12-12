@@ -125,6 +125,9 @@ test('los botones ⧉ copian el mensaje, el código y la tabla', () => {
     screen({ ...env, CLI_CLAUDE_MOUSE_AFTER: `\\e[<0;140;${y}M` });
     return fs.readFileSync(clip, 'utf8');
   };
+  const y0 = rows.findIndex(l => l.includes('⧉ copiar tabla'));
+  const after = screen({ ...env, CLI_CLAUDE_MOUSE_AFTER: `\\e[<0;140;${y0}M` }).join('\n');
+  assert(after.includes('✓ copiado'), 'el botón no avisa que copió');
   const code = click('⧉ copiar código'), table = click('⧉ copiar tabla');
   const all = (() => { const y = rows.map(l => l.trimEnd().endsWith('⧉ copiar')).lastIndexOf(true); screen({ ...env, CLI_CLAUDE_MOUSE_AFTER: `\\e[<0;140;${y}M` }); return fs.readFileSync(clip, 'utf8'); })();
   fs.rmSync(dir, { recursive: true, force: true });

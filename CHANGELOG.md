@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.14.1
+- El botón que presionas cambia a **✓ copiado** por un momento.
+
 ## 1.14.0
 - **Botones ⧉ copiar:** en cada mensaje, y además en cada bloque de código y en cada tabla. En la computadora se usan con un clic y en el celular con un toque. Las tablas se copian listas para pegar en Excel.
 
