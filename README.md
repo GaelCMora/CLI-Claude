@@ -97,13 +97,15 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 | Comando | Qué hace |
 |---|---|
 | `/resume` | **Seguir una conversación anterior** de cualquier proyecto: carga el historial y abre su carpeta. |
+| `/rewind` | **Regresar en el tiempo:** eliges un mensaje anterior y se deshacen los cambios que Claude hizo a tus archivos desde ahí. La conversación también regresa a ese punto. |
+| `/remote-control` | **Seguir desde el celular o la web:** activa el control remoto en un solo paso. Abre [claude.ai/code](https://claude.ai/code) o la app de Claude y entra a la sesión. Escribe `/exit` para volver al IDE. |
+| `/modelo` | **Selector de modelo:** Opus, Sonnet o Haiku, con las flechas. El modelo activo se ve arriba del chat. |
 | `/nuevo` | Empezar una conversación nueva. |
 | `/permisos` | Permitir que Claude ejecute comandos (instalar paquetes, correr pruebas…). Vuelve a escribirlo para quitar el permiso. |
-| `/modelo opus` | Cambiar de modelo (`opus`, `sonnet`, `haiku`). |
 | `/add-dir ruta` | Darle acceso a otra carpeta. |
 | `/proyecto ruta` · `/volver` | Cambiar de carpeta en el explorador, o regresar a la anterior. |
 | `/claude` | Abrir Claude Code completo en la misma conversación. |
-| `/remote-control`, `/compact`, `/init`, `/review`, `/mcp`, `/agents`, `/hooks`, `/memory`, `/config`, `/status`, `/usage`, `/login`, `/doctor`… | Abren Claude Code completo en la misma conversación y corren el comando. Escribe `/exit` para volver al IDE. |
+| `/compact`, `/init`, `/review`, `/mcp`, `/agents`, `/hooks`, `/memory`, `/config`, `/status`, `/usage`, `/login`, `/doctor`… | Abren Claude Code completo en la misma conversación y corren el comando. Escribe `/exit` para volver al IDE. |
 
 ### Permisos
 

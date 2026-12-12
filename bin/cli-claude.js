@@ -138,12 +138,13 @@ function dims() {
 }
 
 // ─────────────────────── chat con Claude ───────────────────────
-const CH = { msgs: [], input: '', proc: null, session: null, status: '', tick: 0, scroll: 0, gotResult: false, mode: 'acceptEdits', model: null, dirs: [], pending: {} };
+const CH = { msgs: [], input: '', proc: null, session: null, status: '', tick: 0, scroll: 0, gotResult: false, mode: 'acceptEdits', model: null, dirs: [], pending: {}, checkpoints: {}, curCp: null };
 const CMDS = [
   ['/nuevo', 'Conversación nueva'], ['/permisos', 'Dejarme ejecutar comandos (o quitarlo)'],
-  ['/modelo', 'Cambiar modelo: /modelo opus | sonnet | haiku'], ['/add-dir', 'Darme acceso a otra carpeta'],
+  ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)'], ['/add-dir', 'Darme acceso a otra carpeta'],
   ['/proyecto', 'Abrir una carpeta en el explorador'], ['/volver', 'Regresar a la carpeta anterior'],
-  ['/claude', 'Abrir Claude Code completo aquí'], ['/remote-control', 'Controlar esta sesión desde el celular o la web'],
+  ['/rewind', 'Regresar código y conversación a un mensaje anterior'],
+  ['/remote-control', 'Seguir esta sesión desde el celular o la web'], ['/claude', 'Abrir Claude Code completo aquí'],
   ['/resume', 'Seguir una conversación o proyecto anterior'], ['/compact', 'Resumir la conversación'], ['/init', 'Crear CLAUDE.md del proyecto'],
   ['/review', 'Revisar cambios'], ['/mcp', 'Conectores MCP'], ['/agents', 'Agentes'], ['/hooks', 'Hooks'], ['/memory', 'Memoria'],
   ['/config', 'Configuración'], ['/status', 'Estado de la cuenta'], ['/usage', 'Uso y límites'], ['/login', 'Iniciar sesión'], ['/doctor', 'Diagnóstico'],
@@ -162,6 +163,13 @@ function showInEditor(p, snippet) {
   S.focus = keep === 'chat' ? 'chat' : 'editor';
   S.help = false;
 }
+const MODELS = [
+  [null, 'Predeterminado', 'El que tengas configurado en Claude Code'],
+  ['opus', 'Opus', 'El más capaz: tareas difíciles y proyectos grandes'],
+  ['sonnet', 'Sonnet', 'Rápido y muy bueno para el día a día'],
+  ['haiku', 'Haiku', 'El más rápido y económico: cambios simples'],
+];
+const modelName = () => (MODELS.find(m => m[0] === CH.model) || [, CH.model])[1];
 const quote = s => `"${String(s).replace(/"/g, '\\"')}"`;
 const isInside = (p, dir) => { const r = path.relative(dir, p); return !r.startsWith('..') && !path.isAbsolute(r); };
 function extraDirs() { return [...new Set([...CH.dirs, ...(isInside(S.root, S.home) ? [] : [S.root])])]; }
@@ -252,25 +260,90 @@ function loadHistory(file) {
 function openResume() {
   const items = listSessions();
   if (!items.length) return flash('No encontré conversaciones anteriores');
-  S.picker = { items, sel: 0 };
-  S.chat = true; S.focus = 'chat';
+  openPicker('Retomar conversación', items.map(it => ({ title: it.title, sub: `${path.basename(it.cwd) || it.cwd} · hace ${ago(it.t)}`, it })), x => pickSession(x.it));
+}
+function openPicker(title, items, onPick) { S.picker = { title, items, sel: 0, onPick }; S.chat = true; S.focus = 'chat'; }
+
+// ─────────────── /rewind: regresar a un mensaje anterior ───────────────
+function sessionFile(id) {
+  const base = path.join(require('os').homedir(), '.claude', 'projects');
+  for (const d of readDir(base)) { const p = path.join(base, d.name, id + '.jsonl'); if (fs.existsSync(p)) return p; }
+  return null;
+}
+function promptText(j) {
+  if (j.type !== 'user' || !j.message || j.isMeta || j.isSidechain) return null;
+  const c = j.message.content;
+  if (Array.isArray(c) && c.some(x => x.type === 'tool_result')) return null;
+  const t = typeof c === 'string' ? c : (Array.isArray(c) ? c.filter(x => x.type === 'text').map(x => x.text).join('\n') : '');
+  return t && !t.startsWith('<') ? t : null;
+}
+function openRewind() {
+  if (CH.proc) return flash('Espera a que Claude termine (o Esc para detenerlo)');
+  const file = CH.session && sessionFile(CH.session);
+  if (!file) return flash('Todavía no hay conversación para regresar');
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  const items = [];
+  lines.forEach((line, idx) => {
+    let j; try { j = JSON.parse(line); } catch { return; }
+    const t = promptText(j);
+    if (!t) return;
+    const cp = CH.checkpoints[t];
+    items.push({ title: t.replace(/^\[IDE[^\]]*\]\s*/, '').replace(/\s+/g, ' '), sub: cp && Object.keys(cp).length ? `regresa ${Object.keys(cp).length} archivo(s) + conversación` : 'regresa la conversación', idx, full: t });
+  });
+  if (!items.length) return flash('No hay mensajes para regresar');
+  items.reverse();
+  openPicker('Regresar a antes de…', items, it => doRewind(file, lines, it, items));
+}
+function doRewind(file, lines, it, items) {
+  // 1) archivos: del checkpoint más nuevo al elegido, así gana el contenido más antiguo
+  const later = items.slice(0, items.indexOf(it) + 1);
+  let restored = 0;
+  for (const x of later) {
+    const cp = CH.checkpoints[x.full];
+    if (!cp) continue;
+    for (const [p, content] of Object.entries(cp)) {
+      try { if (content === null) { if (fs.existsSync(p)) fs.unlinkSync(p); } else { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content); } restored++; } catch {}
+    }
+    delete CH.checkpoints[x.full];
+  }
+  for (const b of S.bufs) b.dirty = false;
+  // 2) conversación: copia hasta antes de ese mensaje, con un id nuevo
+  const id = require('crypto').randomUUID();
+  const out = lines.slice(0, it.idx).filter(Boolean).map(l => { try { const j = JSON.parse(l); if (j.sessionId) j.sessionId = id; return JSON.stringify(j); } catch { return l; } });
+  const nf = path.join(path.dirname(file), id + '.jsonl');
+  fs.writeFileSync(nf, out.join('\n') + '\n');
+  CH.session = id; CH.scroll = 0;
+  CH.msgs = loadHistory(nf);
+  CH.msgs.push({ role: 'tool', text: `Regresaste a antes de "${it.title.slice(0, 60)}"${restored ? ` · ${restored} archivo(s) restaurado(s)` : ''}` });
+  CH.input = it.title;
+  S.picker = null;
+  for (const b of S.bufs) { b.dirty = false; }
+  reloadFromDisk();
+  S.bufs = S.bufs.filter(b => fs.existsSync(b.path));
+  S.cur = Math.min(S.cur, S.bufs.length - 1);
 }
 function pickSession(it) {
-  S.picker = null;
+  S.picker = null; CH.checkpoints = {};
   CH.session = it.id; CH.scroll = 0;
   CH.msgs = loadHistory(it.file);
   CH.msgs.push({ role: 'tool', text: `Conversación retomada · ${it.cwd}` });
   if (fs.existsSync(it.cwd)) { S.home = it.cwd; if (it.cwd !== S.root) setRoot(it.cwd, true); }
 }
-function openFullClaude(text) {
+function openRemote(name) {
+  if (CH.proc) return flash('Espera a que Claude termine (o Esc para detenerlo)');
+  openFullClaude('', ['--remote-control', quote(name || 'CLI Claude · ' + path.basename(S.root))],
+    'Control remoto activo · abre claude.ai/code o la app de Claude en tu celular y entra a esta sesión.\n' +
+    '  Cuando termines, escribe /exit aquí para volver a CLI Claude.');
+}
+function openFullClaude(text, extra = [], banner) {
   leaveScreen();
   process.stdin.setRawMode(false);
-  const a = [];
+  const a = [...extra];
   if (CH.session) a.push('--resume', CH.session);
   if (CH.model) a.push('--model', CH.model);
   for (const d of extraDirs()) a.push('--add-dir', quote(d));
   if (text) a.push(quote(text));
-  process.stdout.write(`${fg(C.accent)}${B}◆ Claude Code completo · escribe /exit para volver a CLI Claude${R}\n\n`);
+  process.stdout.write(`${fg(C.accent)}${B}◆ ${banner || 'Claude Code completo · escribe /exit para volver a CLI Claude'}${R}\n\n`);
   try { spawnSync('claude', a, { cwd: S.home, stdio: 'inherit', shell: true }); } catch {}
   process.stdin.setRawMode(true);
   enterScreen();
@@ -301,6 +374,10 @@ function onClaudeEvent(e) {
       CH.msgs.push({ role: 'tool', text: toolSummary(c) });
       const fp = c.input && (c.input.file_path || c.input.path);
       if (fp && /^(Write|Edit|MultiEdit|NotebookEdit|Read)$/.test(c.name)) followProject(path.resolve(S.home, fp), c.name === 'Write');
+      if (fp && CH.curCp && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(c.name)) {
+        const abs = path.resolve(S.home, fp);
+        if (!(abs in CH.curCp)) { try { CH.curCp[abs] = fs.existsSync(abs) ? fs.readFileSync(abs) : null; } catch {} }
+      }
       if (fp && /^(Write|Edit|MultiEdit)$/.test(c.name)) {
         const i = c.input;
         const snippet = i.new_string || (i.edits && i.edits[0] && i.edits[0].new_string) || '';
@@ -333,7 +410,11 @@ function sendChat() {
       case '/permisos':
         CH.mode = CH.mode === 'acceptEdits' ? 'bypassPermissions' : 'acceptEdits';
         return flash(CH.mode === 'acceptEdits' ? 'Modo: edito archivos, no ejecuto comandos' : 'Modo: edito archivos y ejecuto comandos sin preguntar');
-      case '/modelo': CH.model = arg || null; return flash(`Modelo: ${CH.model || 'el predeterminado'}`);
+      case '/modelo': case '/model':
+        if (arg) { CH.model = arg; return flash(`Modelo: ${arg}`); }
+        return openPicker('Elegir modelo', MODELS.map(([id, name, desc]) => ({
+          title: (CH.model === id ? '● ' : '  ') + name, sub: desc, id,
+        })), x => { CH.model = x.id; S.picker = null; flash(`✓ Modelo: ${modelName()}`); });
       case '/add-dir': {
         if (!arg) return flash('Uso: /add-dir E:\\');
         CH.dirs.push(path.resolve(S.root, arg)); return flash(`✓ Ahora puedo trabajar en ${path.resolve(S.root, arg)}`);
@@ -345,6 +426,8 @@ function sendChat() {
       }
       case '/volver': return goBack();
       case '/resume': case '/continuar': return openResume();
+      case '/rewind': case '/regresar': return openRewind();
+      case '/remote-control': case '/remoto': return openRemote(arg);
       case '/claude': return openFullClaude('');
       default: return openFullClaude(text);
     }
@@ -360,6 +443,7 @@ function sendChat() {
   try { p = spawn('claude', args, { cwd: S.home, shell: true, windowsHide: true }); }
   catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
   CH.proc = p; CH.status = 'pensando'; CH.gotResult = false;
+  CH.curCp = CH.checkpoints[ctx + text] = {};
   p.stdin.end(ctx + text);
   p.stdout.setEncoding('utf8');
   let acc = '', err = '';
@@ -421,10 +505,11 @@ function chatLines(width) {
   const P = R + bg(C.panel), rows = [], tw = Math.max(8, width - 3);
   if (S.picker) {
     rows.push([' Retomar conversación', P + fg(C.accent) + B], [' ↑↓ elegir · Enter abrir · Esc cancelar', P + fg(C.gutter)], ['', P]);
+    rows[0] = [' ' + S.picker.title, P + fg(C.accent) + B];
     S.picker.items.forEach((it, i) => {
       const on = i === S.picker.sel, st = R + bg(on ? C.selF : C.panel);
       rows.push([(on ? ' ▸ ' : '   ') + it.title.slice(0, tw - 3), st + fg(on ? C.fg : [190, 190, 184]) + (on ? B : '')]);
-      rows.push([`     ${path.basename(it.cwd) || it.cwd} · hace ${ago(it.t)}`.slice(0, width), st + fg(C.dim)]);
+      rows.push([`     ${it.sub}`.slice(0, width), st + fg(C.dim)]);
     });
     const sel = S.picker.sel * 2 + 4, body = dims().H - 3;
     return rows.slice(0, Math.max(body, sel + 2)).slice(Math.max(0, sel + 2 - body));
@@ -474,7 +559,7 @@ function chatRow(r, cw, H, lines) {
   const P = R + bg(C.panel);
   if (r === 0) {
     const focus = S.focus === 'chat';
-    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [CH.mode === 'acceptEdits' ? '· edita archivos' : '· edita y ejecuta', P + fg(C.dim)]], cw, P);
+    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [`· ${modelName()} · ${CH.mode === 'acceptEdits' ? 'edita archivos' : 'edita y ejecuta'}`, P + fg(C.dim)]], cw, P);
   }
   const body = H - 3;
   if (r <= body) {
@@ -493,7 +578,7 @@ function chatKey(str, k) {
     const P = S.picker;
     if (k.name === 'up') P.sel = Math.max(0, P.sel - 1);
     else if (k.name === 'down') P.sel = Math.min(P.items.length - 1, P.sel + 1);
-    else if (k.name === 'return' || k.name === 'enter') pickSession(P.items[P.sel]);
+    else if (k.name === 'return' || k.name === 'enter') P.onPick(P.items[P.sel]);
     return;
   }
   switch (k.name) {
@@ -1109,7 +1194,9 @@ if (SNAPSHOT) {
   if (process.env.CLI_CLAUDE_OPEN) { const p = path.resolve(S.root, process.env.CLI_CLAUDE_OPEN); reveal(p); openFile(p); if (process.env.CLI_CLAUDE_FOCUS) S.focus = process.env.CLI_CLAUDE_FOCUS; }
   if (process.env.CLI_CLAUDE_ASK) {
     CH.input = process.env.CLI_CLAUDE_ASK; sendChat();
-    const t = setInterval(() => { if (!CH.proc) { clearInterval(t); render(); process.stdout.write(R + '\n'); process.exit(0); } }, 200);
+    const t = setInterval(() => { if (!CH.proc) { clearInterval(t);
+      if (process.env.CLI_CLAUDE_REWIND) { openRewind(); S.picker.onPick(S.picker.items[0]); console.log('\nREWIND', JSON.stringify(CH.msgs.slice(-1)), 'input=', CH.input); process.exit(0); }
+      render(); process.stdout.write(R + '\n'); process.exit(0); } }, 200);
   } else { render(); process.stdout.write(R + '\n'); process.exit(0); }
 } else startInteractive();
 
