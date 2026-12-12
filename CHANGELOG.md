@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.10.1
+- **Arreglo para la pantalla descuadrada tras `/actualizar`:** el reinicio deja la terminal limpia, el tamaño de la ventana se revisa solo y, si no cuadra, el texto se recorta en vez de desplazar la pantalla.
+- Reiniciar ya no deja ocupado el puerto de `/movil`.
+
 ## 1.10.0
 - **`/movil`: el mismo chat desde el celular.** Escribe `/movil`, abre la dirección que aparece en tu celular (misma WiFi) y escribe la clave de 6 dígitos. Ves la conversación y escribes a Claude, y `Parar` detiene la respuesta. `/movil-off` lo apaga. La clave vence en 5 minutos y sirve una sola vez. Los comandos con `/` se escriben en la computadora.
 

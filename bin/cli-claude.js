@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -808,7 +808,9 @@ function restartInPlace(note) {
   try { fs.writeFileSync(f, JSON.stringify(state), { flag: 'wx', mode: 0o600 }); } catch (e) { return flash('✗ No pude guardar el estado: ' + e.message); }
   process.stdin.removeAllListeners('data');
   if (S.keys) S.keys.removeAllListeners('keypress');
-  process.stdout.write('\x1b[?1002l\x1b[?1000l\x1b[?1006l');
+  if (MOVIL.server) { try { MOVIL.server.close(); } catch {} } // si no, el proceso viejo se queda con el puerto
+  process.stdout.removeAllListeners('resize');
+  leaveScreen();
   try { process.stdin.setRawMode(false); } catch {}
   process.stdin.pause();
   const r = spawnSync(process.execPath, [__filename], { stdio: 'inherit', env: { ...process.env, CLI_CLAUDE_RESTORE: f } });
@@ -1803,8 +1805,8 @@ function ensureVisible(b) {
 // ─────────────────────── ejecutar ───────────────────────
 // ?1000h/?1006h: clics y rueda del mouse en formato SGR
 // ?1002h además reporta el movimiento con el botón presionado (para seleccionar arrastrando)
-function enterScreen() { process.stdout.write('\x1b]0;CLI Claude\x07\x1b[?1049h\x1b[?2004h\x1b[6 q\x1b[?1000h\x1b[?1002h\x1b[?1006h'); }
-function leaveScreen() { process.stdout.write('\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[0m\x1b[?2004l\x1b[0 q\x1b[?25h\x1b[?1049l'); }
+function enterScreen() { process.stdout.write('\x1b]0;CLI Claude\x07\x1b[?1049h\x1b[?7l\x1b[2J\x1b[?2004h\x1b[6 q\x1b[?1000h\x1b[?1002h\x1b[?1006h'); }
+function leaveScreen() { process.stdout.write('\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[0m\x1b[?7h\x1b[?2004l\x1b[0 q\x1b[?25h\x1b[?1049l'); }
 function runCommand(cmd, cwd) {
   leaveScreen();
   process.stdin.setRawMode(false);
@@ -2205,7 +2207,7 @@ function welcomeRow(r, ew, H) {
     [['╰──────────────────────────────╯', P + fg(C.accent)]],
     [[tr('editor de código ligero para tu terminal  ·  ', 'lightweight code editor for your terminal  ·  '), P + fg(C.dim)], ['v' + VERSION, P + fg(C.accent) + B]],
     [],
-    ...HELP.map(([k, d]) => [[k.padStart(16) + '   ', P + fg(C.accent) + B], [tr(d, HELP_EN[k]).padEnd(32), P + fg(C.fg)]]),
+    ...HELP.map(([k, d]) => [[tr(k, k.replace('flechas', 'arrows')).padStart(16) + '   ', P + fg(C.accent) + B], [tr(d, HELP_EN[k]).padEnd(32), P + fg(C.fg)]]),
   ];
   const top = Math.max(0, Math.floor((H - lines.length) / 2));
   const L = lines[r - top];
@@ -2996,7 +2998,8 @@ keys.on('keypress', (str, key) => {
   try { onKey(str, key || {}); } catch (e) { flash('✗ ' + e.message); }
   requestRender();
 });
-process.stdout.on('resize', requestRender);
+process.stdout.on('resize', () => { if (!S.waitKey) process.stdout.write('\x1b[2J'); requestRender(); });
+setInterval(() => { if (process.stdout._refreshSize) process.stdout._refreshSize(); }, 700).unref(); // emite 'resize' si cambió
 enterScreen();
 render();
 setTimeout(() => checkUpdate(true), 1500);
