@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.14.2
+- Diagnóstico temporal: un clic en el chat avisa en qué fila cayó y si hay botón de copiar ahí.
+
 ## 1.14.1
 - El botón que presionas cambia a **✓ copiado** por unos segundos. Si el portapapeles de Windows falla, aparece un aviso.
 

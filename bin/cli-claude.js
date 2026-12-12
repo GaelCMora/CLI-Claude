@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.14.1';
+const VERSION = '1.14.2';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -3204,6 +3204,10 @@ function onMouse(btn, x, y, release) {
     CH.copied = { id, at: Date.now() };
     setTimeout(requestRender, 4100).unref(); // el botón vuelve a "⧉ copiar"
     flash(tr(`✓ Copiado (${text.split('\n').length} línea(s))`, `✓ Copied (${text.split('\n').length} line(s))`));
+    return requestRender();
+  }
+  if (pane === 'chat') { // diagnóstico: confirma que el clic llegó y en qué fila cayó
+    flash(tr(`clic en el chat, fila ${y} · ${CH.shown && CH.shown[r] !== undefined ? 'botón ok' : 'aquí no hay botón'}`, `chat click, row ${y} · ${CH.shown && CH.shown[r] !== undefined ? 'button ok' : 'no button here'}`));
     return requestRender();
   }
   if (pane === 'tree') {
