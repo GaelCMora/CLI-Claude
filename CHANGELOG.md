@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.8.0
+- **Orquestador (`/orquestar`):** cada modelo hace lo suyo para gastar menos.
+  - Las preguntas cortas van a Haiku y las tareas chicas directo a Sonnet, sin pasos de más.
+  - Las tareas grandes pasan por cuatro etapas: Haiku decide qué buscar, el IDE busca en tus archivos sin gastar tokens, Opus arma un plan que puedes ajustar y Sonnet lo ejecuta.
+  - Haiku y Opus corren sin herramientas y con instrucciones mínimas: ~3k tokens en vez de ~28k.
+
 ## 1.7.1
 - **Búscalo como cmd:** `cli-claude --install-menu` lo agrega al menú Inicio con su ícono (en Linux, al menú de aplicaciones). Tecla Windows → "CLI Claude" → Enter. `--uninstall-menu` lo quita.
 

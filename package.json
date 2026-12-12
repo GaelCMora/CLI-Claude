@@ -1,6 +1,6 @@
 {
   "name": "cli-claude",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "Editor de código ligero estilo IDE para la terminal, sin dependencias",
   "bin": {
     "cli-claude": "bin/cli-claude.js"

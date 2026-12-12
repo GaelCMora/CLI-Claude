@@ -62,6 +62,16 @@ test('cuenta bien las líneas agregadas y quitadas (archivo grande, cambios sepa
   assert(r[1][0] === 5 && r[1][1] === 0, `5 líneas insertadas: salió +${r[1][0]} −${r[1][1]}`);
   assert(r[2][0] === 0 && r[2][1] === 3, `3 líneas quitadas: salió +${r[2][0]} −${r[2][1]}`);
 });
+test('el orquestador manda lo chico directo y solo orquesta lo grande', () => {
+  const cases = [
+    ['qué hace esta función?', 'pregunta'], ['explícame el archivo abierto', 'pregunta'],
+    ['cambia el color del botón a rojo', 'chica'], ['arregla el typo en la línea 20', 'chica'],
+    ['por qué no funciona el login?', 'chica'],
+    ['refactoriza todo el proyecto para usar módulos', 'grande'], ['implementa un sistema de usuarios con login', 'grande'],
+  ];
+  const r = JSON.parse(spawnSync(process.execPath, [CLI, '--selftest-route', JSON.stringify(cases.map(c => c[0]))], { encoding: 'utf8' }).stdout);
+  cases.forEach(([q, want], i) => assert(r[i] === want, `"${q}" → ${r[i]}, esperaba ${want}`));
+});
 test('la primera vez muestra el tutorial, avanza con → y se cierra con Esc', () => {
   writeCfg({ tutorialDone: false });
   let all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');

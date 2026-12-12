@@ -166,6 +166,22 @@ Cambia de modo con **⇧Tab** en el chat o con `/modo`. El modo activo se ve aba
 
 Junto al modo aparece cuánto llevas de tu límite de Claude: **5h ▰▰▰▰▰▱▱▱▱▱ 51%** y **sem ▰▰▰▰▱▱▱▱▱▱ 46%**. Se pone amarilla después del 60% y roja después del 85%, para que no te quedes sin mensajes a la mitad de algo.
 
+### Orquestador: `/orquestar` (ahorra tokens)
+
+Cada modelo hace lo que mejor le sale, y lo caro se usa poco:
+
+| Pedido | Qué pasa |
+|---|---|
+| Pregunta corta ("¿qué hace esta función?") | Va directo a **Haiku**, el más barato. |
+| Tarea chica ("cambia el color del botón") | Va directo a **Sonnet**. No se orquesta, para no gastar de más. |
+| Tarea grande ("implementa un sistema de usuarios") | **Haiku** decide qué buscar → el IDE busca en tus archivos (**0 tokens**) → **Opus** arma un plan → tú lo revisas → **Sonnet** lo ejecuta. |
+
+- Elegir el camino lo decide el IDE con reglas, sin gastar tokens.
+- Haiku y Opus corren sin herramientas y con instrucciones mínimas: Opus planea con ~3–5k tokens, cuando Claude Code completo arranca con ~28k.
+- Cuando aparece el plan: **Enter** lo ejecuta, escribe ajustes y Enter para corregirlo, o `/cancelar`.
+- `/orquestar` lo enciende o apaga (se recuerda). `/orquestar <tarea>` fuerza el plan completo para esa tarea aunque parezca chica.
+- En modo Plan se queda en el plan de Opus, sin cambiar nada.
+
 ### Gasta menos tokens
 
 CLI Claude te avisa cuando una conversación ya es muy larga y te sugiere `/compact` o `/nuevo`. `/consejos` muestra lo que llevas gastado y las mejores prácticas:
@@ -189,6 +205,7 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 | `/rewind` | **Regresar en el tiempo:** eliges un mensaje anterior y se deshacen los cambios que Claude hizo a tus archivos desde ahí. La conversación también regresa a ese punto. |
 | `/remote-control` | **Seguir desde el celular o la web, sin salir del IDE:** la sesión remota corre en segundo plano y el chat te da el link. Ábrelo en la app de Claude o en [claude.ai/code](https://claude.ai/code). Arriba verás **● remoto**. Sigue encendido aunque cierres el IDE; `/remote-off` lo apaga. |
 | `/skills` | **Tus skills:** las tuyas, las del proyecto y las de plugins, agrupadas y con buscador. También aparecen marcadas con ★ al escribir `/`. |
+| `/orquestar` | **Orquestador:** Haiku busca, Opus planea y Sonnet ejecuta. Lo chico va directo, sin gastar de más. |
 | `/modelo` | **Selector de modelo:** Opus, Sonnet o Haiku, con las flechas. El modelo activo se ve arriba del chat. |
 | `/modo` | Manual, Auto, Plan o Todo (también con ⇧Tab). |
 | `/tema` | **11 temas** con vista previa en vivo. `Esc` deja los colores que tenías y tu elección se guarda. |

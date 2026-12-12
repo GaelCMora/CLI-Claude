@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.7.1';
+const VERSION = '1.8.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -109,7 +109,7 @@ if (process.argv.includes('--update')) {
   const r = spawnSync('git', ['-C', path.resolve(__dirname, '..'), 'pull', '--ff-only'], { stdio: 'inherit' });
   process.exit(r.status || 0);
 }
-if (!SNAPSHOT && !process.argv.includes('--selftest-diff') && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+if (!SNAPSHOT && !process.argv.some(a => a.startsWith('--selftest-')) && (!process.stdin.isTTY || !process.stdout.isTTY)) {
   console.error('CLI Claude necesita una terminal interactiva.');
   process.exit(1);
 }
@@ -420,13 +420,122 @@ const MODES = [
   { id: 'plan', name: 'Plan', icon: '⏸', desc: 'solo analiza y propone un plan, sin cambiar nada', color: () => C.kw },
   { id: 'bypassPermissions', name: 'Todo', icon: '⚡', desc: 'edita y ejecuta cualquier cosa sin preguntar (cuidado)', color: () => C.key },
 ];
+// ═══════════ orquestador: Haiku busca · el IDE explora · Opus planea · Sonnet ejecuta ═══════════
+// El ahorro sale de tres cosas:
+//  1. Las tareas chicas NO se orquestan: van directo a Sonnet (o a Haiku si es una pregunta corta).
+//     Decidirlo es local, con reglas: no gasta ni un token.
+//  2. Explorar el código con un modelo es lo más caro (cada búsqueda vuelve a mandar todo lo anterior).
+//     Aquí Haiku solo dice QUÉ buscar y el IDE lo busca en tus archivos: 0 tokens.
+//  3. Haiku y Opus corren sin herramientas y con instrucciones de una línea (~600 tokens de arranque
+//     en vez de ~28k de Claude Code completo).
+const ORCH = { on: !!loadConfig().orch, pending: null };
+function routeTask(t) {
+  const s = t.toLowerCase();
+  const action = /\b(agreg|añad|anad|crea|implement|cambi|arregl|corrig|modific|quit|elimin|borr|renombr|refactoriz|muev|mover|migr|optimiz|actualiz|haz|hazl|pon|escrib|gener|integr|convier|reemplaz|separ|divid|instal|configur|add|fix|create|change|remove|rename|update|write|make)/.test(s);
+  const big = t.length > 350 || (t.match(/\n\s*([-*•]|\d+[.)])/g) || []).length >= 3
+    || /refactoriz|migra|arquitectur|reestructur|todo el proyecto|todos los archivos|varios archivos|seguridad|vulnerab|rendimiento|optimiz|implementa|desde cero|sistema de|nuev[oa]s? (función|funcionalidad|feature|módulo|pantalla|sección|página|modo|api)/.test(s);
+  if (big && action) return { kind: 'grande' };
+  if (!action && t.length < 200 && !/error|falla|bug|no funciona|por ?qu[eé] no|rompe/.test(s)) return { kind: 'pregunta', model: 'haiku' };
+  return { kind: 'chica', model: 'sonnet' };
+}
+// Llamada mínima a un modelo: sin herramientas, sin guardar sesión y con instrucciones propias de una línea.
+function miniClaude(model, system, prompt) {
+  return new Promise(resolve => {
+    let p;
+    try { p = claudeSpawn(['-p', '--model', model, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--system-prompt', system], { cwd: require('os').tmpdir(), detached: !IS_WIN }); }
+    catch (e) { return resolve({ error: e.message }); }
+    CH.proc = p;
+    let out = '', err = '';
+    p.stdout.setEncoding('utf8'); p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
+    p.on('error', e => resolve({ error: e.message }));
+    p.on('close', () => {
+      if (CH.proc !== p) return resolve({ cancelled: true }); // lo detuviste con Esc
+      CH.proc = null;
+      try {
+        const j = JSON.parse(out), u = j.usage || {};
+        resolve({ text: String(j.result || ''), error: j.is_error ? String(j.result || 'error') : null,
+          tin: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), tout: u.output_tokens || 0 });
+      } catch { resolve({ error: err.trim().split('\n').slice(-2).join(' ') || 'sin respuesta' }); }
+    });
+    p.stdin.end(prompt);
+  });
+}
+// Busca los términos en los archivos del proyecto y arma un "mapa" corto: archivo → líneas que coinciden.
+function localMap(terms, prefer, budget = 5000) {
+  if (!S.files) S.files = indexFiles();
+  const tl = [...new Set(terms.map(t => String(t).trim().toLowerCase()).filter(t => t.length >= 3 && t.length <= 60))].slice(0, 16);
+  const norm = f => f.replace(/\\/g, '/').toLowerCase();
+  const pref = new Set(prefer.map(f => norm(String(f))));
+  const hits = [];
+  for (const f of S.files.slice(0, 4000)) {
+    const isPref = pref.has(norm(f));
+    let text;
+    try { const p = path.join(S.root, f); if (fs.statSync(p).size > 512 * 1024) continue; const raw = fs.readFileSync(p); if (raw.subarray(0, 4000).includes(0)) continue; text = raw.toString('utf8'); } catch { continue; }
+    const low = text.toLowerCase();
+    if (!tl.some(t => low.includes(t))) continue;
+    text.split(/\r?\n/).forEach((l, i) => {
+      const ll = l.toLowerCase(), n = tl.filter(t => ll.includes(t)).length;
+      if (n) hits.push({ f, i, l, n: n + (isPref ? 1 : 0) });
+    });
+  }
+  hits.sort((a, b) => b.n - a.n);
+  const by = new Map(); let used = 0, lines = 0;
+  for (const h of hits) {
+    const line = `${h.i + 1}: ${h.l.trim().slice(0, 140)}`;
+    if (used + line.length > budget) break;
+    const arr = by.get(h.f) || [];
+    if (arr.length >= 12) continue;
+    arr.push([h.i, line]); by.set(h.f, arr); used += line.length + 1; lines++;
+  }
+  let text = '';
+  for (const [f, arr] of by) text += f.replace(/\\/g, '/') + '\n' + arr.sort((a, b) => a[0] - b[0]).map(x => '  ' + x[1]).join('\n') + '\n';
+  return { text, files: by.size, lines };
+}
+async function orchestrate(task, ctx, addDirs) {
+  Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0 });
+  CH.msgs.push({ role: 'tool', text: 'Tarea grande → orquestador: Haiku busca · Opus planea · Sonnet ejecuta' });
+  if (!S.files) S.files = indexFiles();
+  CH.status = 'Haiku decide qué buscar'; requestRender();
+  const list = S.files.slice(0, 250).map(f => f.replace(/\\/g, '/')).join('\n');
+  const k = await miniClaude('haiku', 'Respondes SOLO con JSON válido, sin texto extra.',
+    `Tarea: """${task}"""\n\nArchivos del proyecto:\n${list}\n\nResponde SOLO: {"terms": [hasta 12 palabras o identificadores EXACTOS que probablemente aparezcan en el código relevante: nombres de funciones, variables, comandos, textos de la interfaz; en el idioma en que está escrito el código], "files": [hasta 5 rutas de la lista, las más relevantes]}`);
+  if (k.cancelled) return;
+  let terms = [], files = [];
+  try { const j = JSON.parse(k.text.slice(k.text.indexOf('{'), k.text.lastIndexOf('}') + 1)); terms = [].concat(j.terms || []); files = [].concat(j.files || []); } catch {}
+  terms.push(...(task.match(/[A-Za-z_$][\w$]*(?:[A-Z_.][\w$.]*)+|\/[a-z][\w-]+|[\w-]+\.[a-z]{1,4}\b/g) || [])); // lo que escribiste tal cual
+  const map = localMap(terms, files);
+  CH.msgs.push({ role: 'tool', text: `Haiku eligió qué buscar (${fmtK((k.tin || 0) + (k.tout || 0))} tokens) · búsqueda local: ${map.lines} línea(s) en ${map.files} archivo(s), 0 tokens` });
+  CH.status = 'Opus arma el plan'; requestRender();
+  const plan = await miniClaude('opus', 'Eres el arquitecto: planeas cambios de código que otro modelo (Sonnet) ejecutará. Concreto y breve, en español.',
+    `${ctx}Tarea: ${task}\n\nMapa del código (búsqueda local; archivo y "línea: texto"):\n${map.text || '(sin coincidencias)'}\n\nEscribe un plan de máximo 10 pasos numerados. Cada paso: archivo, dónde (función o línea) y qué cambiar exactamente. Termina con una línea "Verificar:" que diga cómo probarlo. Si te falta información, di qué archivo y rango debe leer Sonnet primero. No escribas el código completo.`);
+  if (plan.cancelled) return;
+  const P = { task, ctx, map: map.text, plan: (plan.text || '').trim(), addDirs };
+  if (plan.error || !P.plan) {
+    CH.msgs.push({ role: 'error', text: `Opus no pudo planear (${plan.error || 'respuesta vacía'}) · lo mando directo a Sonnet` });
+    return execPlan(P, '');
+  }
+  CH.msgs.push({ role: 'plan', text: P.plan });
+  CH.msgs.push({ role: 'usage', text: `Opus planeó con ${fmtK(plan.tin)} tokens de entrada y ${fmtK(plan.tout)} de salida (Claude Code completo arranca con ~28k)` });
+  if (CH.mode === 'plan') CH.msgs.push({ role: 'tip', text: 'Estás en modo Plan: no se cambia nada. Cambia de modo con ⇧Tab y escribe /orquestar <tarea> para aplicarlo.' });
+  else { ORCH.pending = P; CH.msgs.push({ role: 'tip', text: 'Enter → Sonnet lo ejecuta · escribe ajustes al plan y Enter · /cancelar para descartarlo' }); }
+  requestRender();
+}
+function execPlan(P, adj) {
+  ORCH.pending = null;
+  CH.msgs.push({ role: 'tool', text: 'Sonnet ejecuta el plan' });
+  const sent = P.ctx + `Tarea: ${P.task}\n\n`
+    + (P.plan ? `Plan (lo hizo Opus; síguelo y corrige solo si algo no cuadra con el código real):\n${P.plan}\n\n` : '')
+    + (adj ? `Ajustes del usuario al plan: ${adj}\n\n` : '')
+    + (P.map ? `Mapa del código (búsqueda local; archivo y "línea: texto"). Lee solo los rangos que necesites, no archivos completos:\n${P.map}` : '');
+  launchTurn(sent, { model: 'sonnet', addDirs: P.addDirs || [] });
+}
 const WORDS = ['Pensando', 'Cocinando', 'Tramando', 'Hilando', 'Puliendo', 'Explorando', 'Ideando', 'Afinando', 'Probando',
   'Tejiendo', 'Calculando', 'Investigando', 'Armando', 'Reflexionando', 'Conjurando', 'Destilando', 'Maquinando', 'Ensamblando'];
 const TURN = { start: 0, out: 0, base: 0, est: 0, word: 'Pensando' };
 const LIM = { five: null, week: null };
 const CMDS = [
   ['/nuevo', 'Conversación nueva'], ['/permisos', 'Elegir modo de trabajo y permisos'],
-  ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)'], ['/add-dir', 'Darme acceso a otra carpeta'],
+  ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)'], ['/orquestar', 'Haiku busca, Opus planea, Sonnet ejecuta (ahorra tokens)'], ['/add-dir', 'Darme acceso a otra carpeta'],
   ['/proyecto', 'Abrir una carpeta en el explorador'], ['/volver', 'Regresar a la carpeta anterior'],
   ['/rewind', 'Regresar código y conversación a un mensaje anterior'], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude'],
   ['/version', 'Ver qué versión de CLI Claude tienes abierta'], ['/tema', 'Cambiar los colores (con vista previa)'],
@@ -912,6 +1021,12 @@ function onClaudeEvent(e) {
 }
 function sendChat() {
   const text = CH.input.trim();
+  if (ORCH.pending && !CH.proc) { // hay un plan de Opus esperando: Enter lo ejecuta, texto = ajustes
+    const P = ORCH.pending; CH.input = '';
+    if (/^\/(cancelar|cancel)$/i.test(text)) { ORCH.pending = null; return flash('Plan descartado'); }
+    if (text) CH.msgs.push({ role: 'user', text });
+    return execPlan(P, text);
+  }
   if (!text) return;
   if (CH.proc) { // Claude está ocupado: el mensaje espera su turno
     CH.queue.push(text); CH.input = '';
@@ -967,6 +1082,12 @@ function sendChat() {
       case '/consejos': case '/tokens': return showTips();
       case '/rendimiento': case '/perf': return showPerf();
       case '/claude': return openFullClaude('');
+      case '/orquestar': case '/orchestrate':
+        if (arg) { CH.forceOrch = true; CH.input = arg; return sendChat(); } // forzar el orquestador para esta tarea
+        ORCH.on = !ORCH.on; saveConfig({ orch: ORCH.on });
+        return CH.msgs.push({ role: 'tip', text: ORCH.on
+          ? 'Orquestador encendido. Preguntas cortas → Haiku; tareas chicas → Sonnet directo; tareas grandes → Haiku busca, Opus planea y Sonnet ejecuta. /orquestar otra vez para apagarlo.'
+          : 'Orquestador apagado: todo va al modelo que elegiste con /modelo.' });
       case '/tutorial': case '/ayuda': S.tut = { page: 0, back: 'chat' }; S.focus = 'tut'; return;
       // Comandos que Claude Code sabe correr sin pantalla: se quedan dentro del IDE
       case '/compact':
@@ -1002,19 +1123,31 @@ function sendChat() {
   // Un comando (/compact, /init, una skill…) debe ir al inicio del mensaje para que Claude Code lo reconozca:
   // el contexto del IDE va después, no antes.
   const sent = body.startsWith('/') ? body + (body.startsWith('/compact') ? '' : '\n\n' + ctx.trim()) : ctx + body;
+  const addDirs = [...new Set(imgs.map(f => path.dirname(f)))].filter(d => !isInside(d, S.home));
+  let model = CH.model;
+  if ((ORCH.on || CH.forceOrch) && !body.startsWith('/')) { // el orquestador decide (sin gastar tokens) qué camino toma
+    const r = CH.forceOrch ? { kind: 'grande' } : routeTask(body);
+    CH.forceOrch = false;
+    if (r.kind === 'grande') return orchestrate(body, ctx, addDirs);
+    CH.msgs.push({ role: 'tool', text: r.kind === 'pregunta' ? 'Pregunta corta → Haiku directo (lo más barato)' : 'Tarea chica → Sonnet directo (sin orquestar, para ahorrar)' });
+    model = r.model;
+  }
+  launchTurn(sent, { model, addDirs, status: body.startsWith('/compact') ? 'resumiendo la conversación' : '' });
+}
+function launchTurn(sent, { model, addDirs = [], status = '' } = {}) {
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', CH.mode];
-  for (const d of new Set(imgs.map(f => path.dirname(f)))) if (!isInside(d, S.home)) args.push('--add-dir', quote(d));
+  for (const d of addDirs) args.push('--add-dir', quote(d));
   if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session);
   if (CH.session && CH.forkNext) args.push('--fork-session'); // la sesión está ocupada en otro lado: seguir en una copia
   CH.forkNext = false;
-  if (CH.model && SAFE_ID.test(CH.model)) args.push('--model', CH.model);
+  if (model && SAFE_ID.test(model)) args.push('--model', model);
   for (const d of extraDirs()) args.push('--add-dir', quote(d));
   let p;
   // detached solo fuera de Windows (grupo de procesos propio para poder detenerlo entero).
   // En Windows, detached deja a claude sin consola y termina con código 1.
   try { p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN }); }
   catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
-  CH.proc = p; CH.status = body.startsWith('/compact') ? 'resumiendo la conversación' : ''; CH.gotResult = false;
+  CH.proc = p; CH.status = status; CH.gotResult = false;
   Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDS[Math.floor(Math.random() * WORDS.length)] });
   CH.curCp = CH.checkpoints[sent] = {};
   p.stdin.end(sent);
@@ -1149,6 +1282,9 @@ function chatLines(width) {
         if (counts && i === lines.length - 1) row.push(['   ', P], ['+' + m.add, P + fg(C.str) + B], [' ', P], ['−' + m.del, P + fg(C.key) + B]); // + verde, − rojo
         rows.push(row);
       });
+    } else if (m.role === 'plan') {
+      rows.push(['', P], [' ◇ Plan de Opus', P + fg(C.kw) + B]);
+      for (const l of wrap(m.text, tw - 2)) rows.push(['   ' + l, P + fg(C.fg2)]);
     } else if (m.role === 'usage') {
       wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ◦ ') + l, P + fg(C.gutter)]));
     } else if (m.role === 'tip') {
@@ -1159,7 +1295,7 @@ function chatLines(width) {
       wrap(m.text, tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.fn) + '\x1b[4m']));
       wrap('Es una copia de esta conversación: lo que hagas en el celular no choca con el IDE. Sigue encendido aunque cierres el IDE · /remote-off para apagarlo', tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.dim)]));
     } else wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ✗ ') + l, P + fg(C.key)]));
-    prev = /^(tool|usage|tip|remote)$/.test(m.role) ? prev : m.role;
+    prev = /^(tool|usage|tip|remote|plan)$/.test(m.role) ? prev : m.role;
   }
   if (CH.proc) {
     const secs = Math.floor((Date.now() - TURN.start) / 1000);
@@ -1203,7 +1339,7 @@ function chatRow(r, cw, H, lines) {
   const P = R + bg(C.panel);
   if (r === 0) {
     const focus = S.focus === 'chat';
-    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '⬆ /actualizar ' : '', P + fg(C.str) + B], [RC.id ? '● remoto ' : RC.state ? '○ remoto… ' : '', P + fg(C.str) + B], [`· ${modelName()}`, P + fg(C.dim)]], cw, P);
+    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '⬆ /actualizar ' : '', P + fg(C.str) + B], [RC.id ? '● remoto ' : RC.state ? '○ remoto… ' : '', P + fg(C.str) + B], [ORCH.on ? '◈ orquestado ' : `· ${modelName()}`, P + fg(ORCH.on ? C.kw : C.dim)]], cw, P);
   }
   const body = H - 3;
   if (r <= body) {
@@ -2404,6 +2540,9 @@ function lineDiff(a, b) {
     x = px; y = py;
   }
   return { add, del, nAdd, nDel };
+}
+if (process.argv.includes('--selftest-route')) { // usado por test/run.js: a qué camino manda el orquestador cada pedido
+  console.log(JSON.stringify(JSON.parse(process.argv[process.argv.length - 1]).map(t => routeTask(t).kind))); process.exit(0);
 }
 if (process.argv.includes('--selftest-diff')) { // usado por test/run.js
   const base = Array.from({ length: 3000 }, (_, i) => 'linea ' + i);
