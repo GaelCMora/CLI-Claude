@@ -10,7 +10,9 @@ fs.mkdirSync(path.join(proj, 'src'), { recursive: true });
 fs.writeFileSync(path.join(proj, 'src', 'app.js'), Array.from({ length: 80 }, (_, i) => `const linea${i + 1} = ${i + 1}; // ñandú`).join('\n'));
 fs.writeFileSync(path.join(proj, 'README.md'), '# Prueba\n');
 const cfg = path.join(tmp, 'config.json');
-fs.writeFileSync(cfg, '{}');
+// Las pruebas parten de un IDE ya usado (sin tutorial); la prueba del tutorial lo activa a propósito
+function writeCfg(obj) { fs.writeFileSync(cfg, JSON.stringify({ tutorialDone: true, ...obj })); }
+writeCfg({});
 
 let ok = 0, fail = 0;
 function test(name, fn) {
@@ -60,10 +62,22 @@ test('cuenta bien las líneas agregadas y quitadas (archivo grande, cambios sepa
   assert(r[1][0] === 5 && r[1][1] === 0, `5 líneas insertadas: salió +${r[1][0]} −${r[1][1]}`);
   assert(r[2][0] === 0 && r[2][1] === 3, `3 líneas quitadas: salió +${r[2][0]} −${r[2][1]}`);
 });
+test('la primera vez muestra el tutorial, avanza con → y se cierra con Esc', () => {
+  writeCfg({ tutorialDone: false });
+  let all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');
+  assert(all.includes('PASO 1 DE 5') && all.includes('Bienvenido a CLI Claude'), 'no aparece el paso 1');
+  all = screen({ CLI_CLAUDE_FOCUS: '', CLI_CLAUDE_KEYS: '\\e[C\\e[C' }).join('\n');
+  assert(all.includes('PASO 3 DE 5'), '→ no avanzó al paso 3');
+  screen({ CLI_CLAUDE_FOCUS: '', CLI_CLAUDE_KEYS: '\\e' });
+  assert(JSON.parse(fs.readFileSync(cfg, 'utf8')).tutorialDone === true, 'Esc no guardó que ya se vio');
+  all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');
+  assert(!all.includes('PASO 1 DE 5'), 'volvió a salir el tutorial');
+  writeCfg({});
+});
 test('dibuja la pantalla de bienvenida', () => {
-  fs.writeFileSync(cfg, JSON.stringify({ startScreen: false }));
+  writeCfg(({ startScreen: false }));
   const rows = screen({ CLI_CLAUDE_FOCUS: 'tree' });
-  fs.writeFileSync(cfg, '{}');
+  writeCfg({});
   assert(rows.join('\n').includes('C L I   C L A U D E'), 'no aparece el logo');
 });
 test('al abrir muestra las sesiones recientes (si hay)', () => {
@@ -137,9 +151,9 @@ test('seguridad: el texto no puede mandar códigos ocultos a la terminal', () =>
   assert(!r.stdout.includes('\x1b[2J'), 'un código para borrar la pantalla llegó a la terminal');
 });
 test('seguridad: un modelo que parece opción se rechaza', () => {
-  fs.writeFileSync(cfg, JSON.stringify({ model: '--dangerously-skip-permissions' }));
+  writeCfg(({ model: '--dangerously-skip-permissions' }));
   const all = screen({ CLI_CLAUDE_FOCUS: 'chat' }).join('\n');
-  fs.writeFileSync(cfg, '{}');
+  writeCfg({});
   assert(!all.includes('dangerously'), 'aceptó un modelo que empieza con --');
 });
 test('seguridad: las consultas a Git desactivan core.fsmonitor', () => {
@@ -153,16 +167,16 @@ test('seguridad: claude se lanza sin shell cuando se encuentra el ejecutable', (
   assert(!/spawn\('claude'/.test(src.replace(/return \['claude', args\.map\(shellArg\), true\];/, '')), 'queda un spawn directo de claude con shell');
 });
 test('recuerda el modo y el modelo guardados', () => {
-  fs.writeFileSync(cfg, JSON.stringify({ mode: 'plan', model: 'haiku' }));
+  writeCfg(({ mode: 'plan', model: 'haiku' }));
   const all = screen({ CLI_CLAUDE_FOCUS: 'chat' }).join('\n');
-  fs.writeFileSync(cfg, '{}');
+  writeCfg({});
   assert(all.includes('Plan'), 'no abrió en modo Plan');
   assert(all.includes('Haiku'), 'no recordó el modelo');
 });
 test('aplica un tema guardado', () => {
-  fs.writeFileSync(cfg, JSON.stringify({ theme: 'claro' }));
+  writeCfg(({ theme: 'claro' }));
   const r = spawnSync(process.execPath, [CLI, proj], { encoding: 'utf8', env: { ...process.env, CLI_CLAUDE_SNAPSHOT: '1', CLI_CLAUDE_SIZE: '120x30', CLI_CLAUDE_CONFIG: cfg } });
-  fs.writeFileSync(cfg, '{}');
+  writeCfg({});
   assert(r.stdout.includes('48;2;250;249;246'), 'no usó el fondo del tema Claro');
 });
 

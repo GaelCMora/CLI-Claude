@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.7';
+const VERSION = '1.7.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -914,6 +914,7 @@ function sendChat() {
       case '/consejos': case '/tokens': return showTips();
       case '/rendimiento': case '/perf': return showPerf();
       case '/claude': return openFullClaude('');
+      case '/tutorial': case '/ayuda': S.tut = { page: 0, back: 'chat' }; S.focus = 'tut'; return;
       // Comandos que Claude Code sabe correr sin pantalla: se quedan dentro del IDE
       case '/compact':
         if (!CH.session) return flash('Todavía no hay conversación que resumir');
@@ -1596,6 +1597,7 @@ function onKey(str, k) {
   if (name === 'f3') return findNext(S.search, true);
   if (name === 'f5') { buildTree(); S.files = null; return flash('Explorador actualizado'); }
   if (name === 'escape') {
+    if (S.tut) return endTutorial();
     if (S.picker) { const P = S.picker; S.picker = null; if (P.onCancel) P.onCancel(); return; }
     if (S.focus === 'chat' && CH.proc) return cancelChat();
     if (S.focus === 'start') { S.focus = 'chat'; return; }
@@ -1616,6 +1618,7 @@ function onKey(str, k) {
   }
   if (S.focus === 'chat') return chatKey(str, k);
   if (S.focus === 'term') return termKey(str, k);
+  if (S.focus === 'tut') { if (S.tut) return tutKey(str, k); S.focus = 'chat'; }
   if (S.focus === 'start') { if (S.start && S.start.length) return startKey(str, k); S.focus = 'chat'; }
   if (S.bufs.length && ((k.meta && (name === 'left' || name === 'right')) || (k.ctrl && (name === 'pageup' || name === 'pagedown')))) {
     const d = name === 'left' || name === 'pageup' ? -1 : 1;
@@ -1864,7 +1867,83 @@ function welcomeRow(r, ew, H) {
   const len = L.reduce((s, [t]) => s + t.length, 0);
   return seg([[' '.repeat(Math.max(0, Math.floor((ew - len) / 2))), P], ...L], ew, P);
 }
+// ─────────────── tutorial: solo la primera vez (o con /tutorial) ───────────────
+const TUTORIAL = [
+  ['Bienvenido a CLI Claude', [
+    'Un editor de código ligero con Claude adentro. La pantalla tiene tres partes:',
+    '',
+    '  ◧  Explorador (izquierda): los archivos de tu proyecto.',
+    '  ▤  Editor (centro): el código, con colores y pestañas.',
+    '  ◆  Chat (derecha): aquí hablas con Claude.',
+    '',
+    'Ctrl+E salta entre las tres. Ctrl+L muestra u oculta el chat.']],
+  ['Pídele cosas a Claude', [
+    'Escribe en el chat y presiona Enter:  "crea una calculadora en HTML"',
+    '',
+    'Claude ve el archivo que tienes abierto, así que basta con "arregla esto".',
+    'Lo que edite se abre solo en el centro, con una barra verde en lo que cambió.',
+    '',
+    '  Alt+V        pegar una captura de pantalla',
+    '  Ctrl+K       mandarle el código que seleccionaste',
+    '  @archivo     mencionar un archivo',
+    '  Esc          detenerlo si va por mal camino']],
+  ['Comandos y modos', [
+    'Escribe  /  en el chat y verás todos los comandos (↑↓ para recorrerlos).',
+    '',
+    'Abajo del chat está el modo; cámbialo con ⇧Tab:',
+    '  ✎ Manual   edita archivos, no ejecuta comandos',
+    '  ⏵⏵ Auto     decide solo lo que es seguro',
+    '  ⏸ Plan     solo propone, no cambia nada',
+    '  ⚡ Todo     hace todo sin preguntar (cuidado)',
+    '',
+    'Junto al modo ves cuánto llevas de tu límite de 5 horas y semanal.']],
+  ['Nunca pierdes tu trabajo', [
+    '  /resume    seguir una conversación anterior (también salen al abrir)',
+    '  /rewind    regresar archivos y conversación a un mensaje anterior',
+    '  /compact   resumir una conversación larga para gastar menos',
+    '  /nuevo     empezar de cero',
+    '',
+    'Y si cierras el IDE, todo queda guardado.']],
+  ['Lo demás, cuando lo necesites', [
+    '  Ctrl+T     terminal abajo, sin salir del IDE',
+    '  Ctrl+P     abrir un archivo por nombre        Alt+F   buscar en todo el proyecto',
+    '  /tema      cambiar colores                     /remote-control   seguir desde el celular',
+    '  /actualizar   cuando veas ⬆ arriba del chat',
+    '',
+    'F1 muestra todos los atajos. /tutorial vuelve a abrir esta guía.',
+    '',
+    '¡Listo! Presiona Enter para empezar.']],
+];
+function tutRow(r, ew, H) {
+  const P = R + bg(C.bg), [title, body] = TUTORIAL[S.tut.page], w = Math.min(ew - 4, 84);
+  const dots = TUTORIAL.map((_, i) => i === S.tut.page ? '●' : '○').join(' ');
+  const lines = [
+    [[`PASO ${S.tut.page + 1} DE ${TUTORIAL.length}`, P + fg(C.gutter) + B]], [],
+    [[title, P + fg(C.accent) + B]], [],
+    ...body.flatMap(l => { // las líneas largas pasan al siguiente renglón, con la misma sangría
+      const ind = (l.match(/^\s*/) || [''])[0], st = P + fg(/^\s{2}\S/.test(l) ? C.fg : C.fg2);
+      return l ? wrap(l.trim(), Math.max(20, w - ind.length - 2)).map(x => [[ind + x, st]]) : [[]];
+    }), [],
+    [[dots, P + fg(C.accent)]], [],
+    [[(S.tut.page ? '← anterior · ' : '') + (S.tut.page < TUTORIAL.length - 1 ? '→ o Enter siguiente' : 'Enter empezar') + ' · Esc saltar', P + fg(C.gutter)]],
+  ];
+  const top = Math.max(0, Math.floor((H - lines.length) / 2)), L = lines[r - top];
+  return seg(L ? [[' '.repeat(Math.max(0, Math.floor((ew - w) / 2))), P], ...L] : [], ew, P);
+}
+function tutKey(str, k) {
+  const last = TUTORIAL.length - 1;
+  if (k.name === 'left' && S.tut.page > 0) S.tut.page--;
+  else if (k.name === 'right' || k.name === 'return' || k.name === 'enter' || k.name === 'space') {
+    if (S.tut.page < last) S.tut.page++; else endTutorial();
+  } else if (k.name === 'escape') endTutorial();
+}
+function endTutorial() {
+  const back = S.tut.back;
+  S.tut = null; saveConfig({ tutorialDone: true });
+  S.focus = back || (S.start && S.start.length ? 'start' : 'chat');
+}
 function editorRow(r, ew, H) {
+  if (S.tut) return tutRow(r, ew, H);
   const b = buf();
   if (!b || S.help) return welcomeRow(r, ew, H);
   const { gw, tw } = edGeom(b, ew), y = b.sy + r;
@@ -1921,6 +2000,7 @@ function msgBar(w) {
     return seg([[' ' + p.label, P + fg(C.accent) + B], [p.value, P + fg(C.fg)], [p.hint ? '   → ' + p.hint : '', P + fg(C.dim)]], w, P);
   }
   if (S.msg && Date.now() - S.msgAt < 3500) return seg([[' ' + S.msg, P + fg(S.msg.startsWith('✗') ? C.key : C.str)]], w, P);
+  if (S.focus === 'tut') return seg([[' TUTORIAL ', P + fg(C.accent) + B], ['→ siguiente · ← anterior · Esc saltar', P + fg(C.dim)]], w, P);
   const hints = S.focus === 'start'
     ? [['↑↓', 'elegir'], ['Enter', 'continuar'], ['1-9', 'directo'], ['escribe', 'conversación nueva'], ['F1', 'atajos'], ['^Q', 'salir']]
     : S.focus === 'chat'
@@ -2463,6 +2543,8 @@ if (!buf() && !process.env.CLI_CLAUDE_RESTORE && loadConfig().startScreen !== fa
   S.startSel = 0;
   if (S.start.length) S.focus = 'start';
 }
+// Primera vez: tutorial corto (se recuerda en ~/.cli-claude.json)
+if (!process.env.CLI_CLAUDE_RESTORE && !loadConfig().tutorialDone) { S.tut = { page: 0 }; S.focus = 'tut'; }
 restoreState();
 
 if (SNAPSHOT) {

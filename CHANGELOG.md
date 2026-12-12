@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.7.0
+- **Tutorial de bienvenida:** la primera vez que abres CLI Claude, 5 pasos cortos te enseñan lo esencial (las tres partes de la pantalla, cómo pedirle cosas a Claude, comandos y modos, cómo no perder tu trabajo y atajos). → o Enter avanzan, ← regresa, Esc lo salta. `/tutorial` lo vuelve a mostrar.
+
 ## 1.6.7
 - **`/compact` dentro del IDE:** ya no abre Claude Code completo. Resume la conversación en segundo plano y muestra cuánto bajó (`26k → 6.3k tokens`).
 - **`/init`, `/review` y `/security-review`** también corren dentro del IDE.

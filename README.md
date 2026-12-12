@@ -105,7 +105,9 @@ CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás *
 
 ## Cómo se usa
 
-Al abrirlo, el panel central muestra **tus conversaciones recientes**: con ↑↓ y Enter (o el número 1-9) sigues donde te quedaste, con la carpeta del proyecto ya abierta. Si prefieres empezar de cero, solo escribe lo que necesitas y presiona **Enter**:
+La primera vez, un **tutorial de 5 pasos** te enseña lo esencial; lo puedes volver a ver con `/tutorial`.
+
+Después, al abrirlo, el panel central muestra **tus conversaciones recientes**: con ↑↓ y Enter (o el número 1-9) sigues donde te quedaste, con la carpeta del proyecto ya abierta. Si prefieres empezar de cero, solo escribe lo que necesitas y presiona **Enter**:
 
 ```
 ❯ crea una calculadora en HTML con botones y estilos bonitos
