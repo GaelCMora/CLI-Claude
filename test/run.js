@@ -77,6 +77,13 @@ test('la lista de comandos aparece y se filtra al escribir', () => {
     assert(all.includes(c), `al escribir ${typed} no aparece ${c}`);
   }
 });
+test('↑↓ recorre todos los comandos y la lista avanza', () => {
+  const all = screen({ CLI_CLAUDE_FOCUS: 'chat', CLI_CLAUDE_INPUT: '/', CLI_CLAUDE_KEYS: '\\e[B'.repeat(12) }).join('\n');
+  assert(/13 de \d+/.test(all), 'no muestra "13 de N"');
+  assert(all.includes('▲'), 'la lista no avanzó');
+  const sel = all.split('\n').find(l => l.includes('▸'));
+  assert(sel && !sel.includes('/nuevo'), 'la selección no se movió');
+});
 test('@ sugiere archivos del proyecto', () => {
   const all = screen({ CLI_CLAUDE_FOCUS: 'chat', CLI_CLAUDE_INPUT: 'revisa @app' }).join('\n');
   assert(all.includes('@src/app.js'), 'no sugirió @src/app.js');

@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.6.2
+- **Todos los comandos a la vista:** al escribir `/`, con ↑↓ recorres la lista completa (comandos y skills). La lista avanza sola, muestra cuántos hay (`13 de 107`) y Enter ejecuta el que tengas marcado.
+
 ## 1.6.1 · seguridad
 - **Claude se lanza sin shell:** antes, en Linux y macOS, una carpeta llamada `$(comando)` podía ejecutar ese comando al usar `/add-dir`, imágenes o el control remoto.
 - **Modelos e ids de sesión validados:** un modelo como `--dangerously-skip-permissions` ya no puede colarse como opción.

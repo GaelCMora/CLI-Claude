@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1071,10 +1071,19 @@ function paletteRows(width) {
   const m = paletteMatches();
   if (!m.length) return [];
   const P = R + bg(C.bar);
-  return [['', R + bg(C.panel)], ...m.slice(0, 10).map(([c, d], i) =>
-    [` ${c.padEnd(17)}${d}`.padEnd(width).slice(0, width), P + fg(i === 0 ? C.accent : C.dim) + (i === 0 ? B : '')]),
-    [' Tab completa · Enter ejecuta', R + bg(C.panel) + fg(C.gutter)]];
+  const sel = S.palSel = clamp(S.palSel || 0, 0, m.length - 1);
+  const show = clamp(dims().H - 10, 5, 14); // cuántos caben
+  const start = clamp(sel - Math.floor(show / 2), 0, Math.max(0, m.length - show)); // la lista sigue a la selección
+  const rows = m.slice(start, start + show).map(([c, d], j) => {
+    const on = start + j === sel;
+    return [`${on ? '▸' : ' '}${c.padEnd(17)}${d}`.padEnd(width).slice(0, width), (on ? R + bg(C.selF) + fg(C.accent) + B : P + fg(C.dim))];
+  });
+  const more = m.length > show ? `${sel + 1} de ${m.length} · ` : '';
+  return [['', R + bg(C.panel)], ...(start > 0 ? [[`  ▲ ${start} más arriba`, P + fg(C.gutter)]] : []), ...rows,
+    ...(start + show < m.length ? [[`  ▼ ${m.length - start - show} más abajo`, P + fg(C.gutter)]] : []),
+    [` ${more}↑↓ elegir · Tab completa · Enter ejecuta`, R + bg(C.panel) + fg(C.gutter)]];
 }
+const palPick = m => m[clamp(S.palSel || 0, 0, m.length - 1)][0]; // el comando marcado en la lista
 function chatRow(r, cw, H, lines) {
   const P = R + bg(C.panel);
   if (r === 0) {
@@ -1124,8 +1133,9 @@ function chatKey(str, k) {
       if (S.pasting) CH.input += '\n';
       else {
         const m = paletteMatches();
-        if (m.length && m[0][0][0] === '@') { CH.input = CH.input.replace(/@[^\s@]*$/, m[0][0] + ' '); return; } // completar @archivo
-        if (m.length && !CMDS.some(([c]) => c === CH.input)) CH.input = m[0][0];
+        if (m.length && m[0][0][0] === '@') { CH.input = CH.input.replace(/@[^\s@]*$/, palPick(m) + ' '); S.palSel = 0; return; } // completar @archivo
+        if (m.length && (S.palSel || !CMDS.some(([c]) => c === CH.input))) CH.input = palPick(m);
+        S.palSel = 0;
         sendChat();
       }
       return;
@@ -1138,22 +1148,23 @@ function chatKey(str, k) {
         return flash(`Modo ${md.name}: ${md.desc}`);
       }
       const m = paletteMatches();
-      if (m.length && m[0][0][0] === '@') CH.input = CH.input.replace(/@[^\s@]*$/, m[0][0] + ' ');
-      else if (m.length) CH.input = m[0][0] + ' ';
+      if (m.length && m[0][0][0] === '@') CH.input = CH.input.replace(/@[^\s@]*$/, palPick(m) + ' ');
+      else if (m.length) CH.input = palPick(m) + ' ';
+      S.palSel = 0;
       return;
     }
     case 'backspace': {
       const m = CH.input.match(/(\[[^\]]+\]) ?$/); // una etiqueta completa ([Imagen 1], [app.js:3-9]) se borra de una vez
       if (m && CH.tokens[m[1]]) { CH.input = CH.input.slice(0, m.index); return; }
-      CH.input = CH.input.slice(0, -1); return;
+      CH.input = CH.input.slice(0, -1); S.palSel = 0; return;
     }
-    case 'up': CH.scroll += 2; return;
-    case 'down': CH.scroll = Math.max(0, CH.scroll - 2); return;
+    case 'up': if (paletteMatches().length) { S.palSel = Math.max(0, (S.palSel || 0) - 1); return; } CH.scroll += 2; return;
+    case 'down': { const m = paletteMatches(); if (m.length) { S.palSel = Math.min(m.length - 1, (S.palSel || 0) + 1); return; } CH.scroll = Math.max(0, CH.scroll - 2); return; }
     case 'pageup': CH.scroll += dims().H - 5; return;
     case 'pagedown': CH.scroll = Math.max(0, CH.scroll - (dims().H - 5)); return;
   }
   if (k.ctrl && k.name === 'u') { CH.input = ''; return; }
-  if (isPrintable(str, k) || (S.pasting && str === '\t')) CH.input += str;
+  if (isPrintable(str, k) || (S.pasting && str === '\t')) { CH.input += str; S.palSel = 0; }
 }
 function edGeom(b, ew) { const gw = Math.max(3, String(b.lines.length).length) + 3; return { gw, tw: Math.max(1, ew - gw) }; }
 
