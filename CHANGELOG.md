@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.12.1
+- **Arreglado: pegar un párrafo ya no lo manda en varios mensajes.** El cuadro de entrada muestra hasta 6 líneas, y el mensaje conserva sus saltos de línea.
+
 ## 1.12.0
 - **Límites de uso para tus programas:** con `limitsCommand` en `~/.cli-claude.json`, CLI Claude le pasa el uso de 5 horas y semanal como JSON (solo Windows).
 

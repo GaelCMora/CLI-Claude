@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.12.0';
+const VERSION = '1.12.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1639,19 +1639,22 @@ function paletteRows(width) {
     [` ${more}↑↓ elegir · Tab completa · Enter ejecuta`, R + bg(C.panel) + fg(C.gutter)]];
 }
 const palPick = m => m[clamp(S.palSel || 0, 0, m.length - 1)][0]; // el comando marcado en la lista
+function inputLines(cw, H) {
+  return wrap(CH.input, Math.max(8, cw - 4)).slice(-clamp(H - 6, 1, 6));
+}
 function chatRow(r, cw, H, lines) {
   const P = R + bg(C.panel);
   if (r === 0) {
     const focus = S.focus === 'chat';
     return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '↑ /actualizar ' : '', P + fg(C.str) + B], [RC.id ? '● remoto ' : RC.state ? '○ remoto… ' : '', P + fg(C.str) + B], [ORCH.on ? '◈ orquestado ' : `· ${modelName()}`, P + fg(ORCH.on ? C.kw : C.dim)]], cw, P);
   }
-  const body = H - 3;
+  const il = inputLines(cw, H), body = H - 2 - il.length;
   if (r <= body) {
     const start = Math.max(0, lines.length - body - CH.scroll);
     const L = lines[start + r - 1];
     return L ? seg(Array.isArray(L[0]) ? L : [L], cw, P) : seg([], cw, P); // una fila puede tener varios colores
   }
-  if (r === H - 2) { // línea de estado: modo + mini barra de uso
+  if (r === body + 1) { // línea de estado: modo + mini barra de uso
     const md = MODES.find(m => m.id === CH.mode) || MODES[0];
     const segs = [[' ' + md.icon + ' ' + md.name + ' ', P + fg(md.color()) + B], ['(⇧Tab) ', P + fg(C.gutter)]];
     const bar = (lbl, w) => {
@@ -1664,10 +1667,18 @@ function chatRow(r, cw, H, lines) {
     if (!LIM.five && !LIM.week) segs.push([tr(' uso: aparece tras el primer mensaje', ' usage: shows after your first message'), P + fg(C.gutter)]);
     return seg(segs, cw, P);
   }
-  const room = cw - 4, inp = CH.input.replace(/\n/g, ' ');
-  const shown = inp.length > room ? '…' + inp.slice(inp.length - room + 1) : inp;
-  if (!inp && S.focus !== 'chat') return seg([[' ❯ ', P + fg(C.dim)], ['Ctrl+L para hablar con Claude', P + fg(C.gutter)]], cw, P);
-  return seg([[' ❯ ', P + fg(C.accent) + B], [shown, P + fg(C.fg)]], cw, P);
+  const n = r - (body + 2), more = wrap(CH.input, Math.max(8, cw - 4)).length > il.length;
+  if (!CH.input && S.focus !== 'chat') return seg([[' ❯ ', P + fg(C.dim)], ['Ctrl+L para hablar con Claude', P + fg(C.gutter)]], cw, P);
+  return seg([[n === 0 ? (more ? ' ↑ ' : ' ❯ ') : '   ', P + fg(C.accent) + B], [il[n] || '', P + fg(C.fg)]], cw, P);
+}
+// Muchas terminales (en Windows sobre todo) no avisan que algo es pegado: cada salto de línea llega como Enter.
+const ENTER = { timer: null, pastedAt: 0 };
+function submitChat() {
+  const m = paletteMatches();
+  if (m.length && m[0][0][0] === '@') { CH.input = CH.input.replace(/@[^\s@]*$/, palPick(m) + ' '); S.palSel = 0; return; } // completar @archivo
+  if (m.length && (S.palSel || !CMDS.some(([c]) => c === CH.input))) CH.input = palPick(m);
+  S.palSel = 0;
+  sendChat();
 }
 function chatKey(str, k) {
   if (S.picker) {
@@ -1685,16 +1696,12 @@ function chatKey(str, k) {
   }
   switch (k.name) {
     case 'return': case 'enter':
-      if (S.pasting) CH.input += '\n';
-      else {
-        const m = paletteMatches();
-        if (m.length && m[0][0][0] === '@') { CH.input = CH.input.replace(/@[^\s@]*$/, palPick(m) + ' '); S.palSel = 0; return; } // completar @archivo
-        if (m.length && (S.palSel || !CMDS.some(([c]) => c === CH.input))) CH.input = palPick(m);
-        S.palSel = 0;
-        sendChat();
-      }
+      // pegado: con aviso de la terminal, o justo después de otro salto pegado, no se envía solo
+      if (S.pasting || Date.now() - ENTER.pastedAt < 80) CH.input += '\n';
+      else ENTER.timer = setTimeout(() => { ENTER.timer = null; submitChat(); requestRender(); }, 40);
       return;
     case 'tab': {
+      if (S.pasting || Date.now() - ENTER.pastedAt < 80) { CH.input += '  '; return; } // tabulador pegado
       if (k.shift) { // ⇧Tab: siguiente modo
         const i = MODES.findIndex(m => m.id === CH.mode);
         CH.mode = MODES[(i + 1) % MODES.length].id;
@@ -2012,6 +2019,12 @@ function createPath(v) {
 function onKey(str, k) {
   const name = k.name;
   if (S.waitKey) { S.waitKey = false; enterScreen(); return; }
+  if (ENTER.timer) { // había un Enter esperando en el chat
+    if (name === 'enter' && S.lastKey === 'return') { S.lastKey = name; return; } // CRLF
+    clearTimeout(ENTER.timer); ENTER.timer = null;
+    if (name === 'return' || name === 'enter' || name === 'tab' || name === 'paste-start' || isPrintable(str, k)) { CH.input += '\n'; ENTER.pastedAt = Date.now(); }
+    else submitChat(); // era un Enter normal
+  }
   if (name === 'paste-start') { S.pasting = true; return; }
   if (name === 'paste-end') { S.pasting = false; return; }
   if (S.pasting && name === 'enter' && S.lastKey === 'return') { S.lastKey = ''; return; } // CRLF pegado
@@ -2559,7 +2572,7 @@ function render() {
   if (S.tsel < S.tscroll) S.tscroll = S.tsel;
   if (S.tsel >= S.tscroll + rows) S.tscroll = S.tsel - rows + 1;
   const clines = cw ? chatLines(cw) : [];
-  CH.scroll = clamp(CH.scroll, 0, Math.max(0, clines.length - (H - 3)));
+  CH.scroll = clamp(CH.scroll, 0, Math.max(0, clines.length - (cw ? H - 2 - inputLines(cw, H).length : H - 3)));
   // ?2026h…?2026l: la terminal pinta el cuadro completo de una vez (sin parpadeo del cursor ni restos a medio dibujar)
   let o = '\x1b[?2026h\x1b[?25l\x1b[1;1H' + tabBar(w);
   for (let r = 0; r < H; r++) {
@@ -2571,7 +2584,7 @@ function render() {
   o += `\x1b[${h - 1};1H` + statusBar(w) + `\x1b[${h};1H` + msgBar(w);
   if (S.prompt) o += `\x1b[${h};${Math.min(w, S.prompt.label.length + S.prompt.value.length + 2)}H\x1b[?25h`;
   else if (cw && S.focus === 'chat') {
-    o += `\x1b[${H + 1};${ex + ew + 2 + 3 + Math.min(CH.input.length, cw - 4)}H\x1b[?25h`;
+    o += `\x1b[${H + 1};${ex + ew + 2 + 3 + Math.min(inputLines(cw, H).slice(-1)[0].length, cw - 4)}H\x1b[?25h`;
   } else if (b && S.focus === 'editor' && !S.help && b.cy >= b.sy && b.cy < b.sy + EH) {
     const { gw } = edGeom(b, ew);
     o += `\x1b[${b.cy - b.sy + 2};${ex + gw + vcol(b.lines[b.cy], b.cx) - b.sx + 1}H\x1b[?25h`;
@@ -2649,8 +2662,8 @@ function takeImagePaths(text) { // rutas de imágenes arrastradas a la terminal 
     const p = (a || b || c || '').replace(/^file:\/\//, '');
     if (IMG_RE.test(p) && fs.existsSync(p)) { found.push(path.resolve(p)); return ''; }
     return m;
-  }).replace(/\s+/g, ' ').trim();
-  return { found, rest };
+  }).replace(/[ \t]{2,}/g, ' ').trim();
+  return { found, rest: found.length ? rest : text };
 }
 
 // ═══════════════════════ control remoto en segundo plano ═══════════════════════

@@ -99,6 +99,19 @@ test('pasa los límites de uso al comando de "limitsCommand"', () => {
   writeCfg({});
   assert(got && got.five_hour && got.five_hour.utilization === 0.5, 'el comando no recibió los límites');
 });
+test('pegar un párrafo no lo manda en pedazos, y Enter solo sí envía', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'paste-test-'));
+  const out = path.join(dir, 'prompt.txt'), claude = path.join(dir, 'claude.js');
+  fs.writeFileSync(claude, "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{require('fs').appendFileSync(" + JSON.stringify(out) + ",d);console.log(JSON.stringify({type:'result',usage:{}}))})");
+  const run = keys => screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_FOCUS: 'chat', CLI_CLAUDE_KEYS: keys, CLI_CLAUDE_WAIT: '2500' }).join('\n');
+  const shown = run('primera linea\\r\\rsegunda linea\\rtercera linea\\r');
+  assert(!fs.existsSync(out), 'mandó el párrafo sin que presionaras Enter');
+  assert(['primera linea', 'segunda linea', 'tercera linea'].every(s => shown.includes(s)), 'no se ven las líneas pegadas');
+  run('hola sola\\r');
+  const sent = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert(sent.includes('hola sola'), 'Enter normal no envió');
+});
 test('con idioma inglés muestra el tutorial en inglés', () => {
   writeCfg({ lang: 'en', tutorialDone: false });
   const all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');
