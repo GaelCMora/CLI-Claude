@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -35,7 +35,36 @@ const C = {
   accent: [217, 119, 87], dark: [22, 22, 26], kw: [199, 146, 234], str: [163, 206, 128],
   num: [247, 140, 108], com: [104, 112, 128], fn: [130, 170, 255], type: [255, 203, 107],
   key: [240, 113, 120], sel: [42, 42, 50], selF: [74, 50, 42], match: [96, 74, 28],
+  fg2: [195, 195, 188], hi: [255, 255, 250],
 };
+// Temas: cada uno sobreescribe colores de C. Se guarda en ~/.cli-claude.json
+const THEMES = {
+  claude: { name: 'Claude', desc: 'Oscuro con acento naranja (el original)', c: {} },
+  medianoche: { name: 'Medianoche', desc: 'Azul profundo, tranquilo para la noche', c: {
+    bg: [15, 20, 33], panel: [19, 25, 40], bar: [26, 33, 52], line: [24, 31, 50], border: [40, 50, 75], guide: [32, 40, 60],
+    accent: [110, 170, 255], dark: [15, 20, 33], sel: [32, 42, 66], selF: [36, 58, 100], gutter: [70, 82, 110] } },
+  bosque: { name: 'Bosque', desc: 'Verdes suaves y tonos tierra', c: {
+    bg: [20, 26, 22], panel: [24, 31, 26], bar: [31, 40, 34], line: [29, 38, 32], border: [44, 58, 48], guide: [36, 46, 39],
+    accent: [134, 200, 120], dark: [20, 26, 22], sel: [36, 48, 40], selF: [46, 74, 50], gutter: [76, 96, 82] } },
+  uva: { name: 'Uva', desc: 'Morado intenso estilo Dracula', c: {
+    bg: [30, 28, 40], panel: [35, 33, 47], bar: [44, 41, 58], line: [42, 40, 56], border: [60, 56, 80], guide: [50, 47, 66],
+    accent: [255, 121, 198], dark: [30, 28, 40], sel: [52, 48, 70], selF: [78, 50, 86], gutter: [98, 94, 122], kw: [189, 147, 249] } },
+  claro: { name: 'Claro', desc: 'Fondo blanco para lugares con mucha luz', c: {
+    bg: [250, 249, 246], panel: [240, 238, 233], bar: [228, 225, 218], line: [242, 238, 228], border: [210, 205, 195], guide: [228, 224, 216],
+    fg: [40, 40, 44], fg2: [70, 70, 76], hi: [20, 20, 24], dim: [120, 118, 112], gutter: [170, 166, 158],
+    accent: [196, 92, 58], dark: [250, 249, 246], kw: [140, 60, 190], str: [40, 130, 60], num: [190, 90, 30],
+    com: [140, 140, 130], fn: [30, 100, 200], type: [160, 110, 0], key: [200, 50, 70], sel: [225, 221, 212], selF: [245, 214, 196], match: [255, 226, 150] } },
+};
+const BASE = JSON.parse(JSON.stringify(C));
+const CONFIG_FILE = path.join(require('os').homedir(), '.cli-claude.json');
+function loadConfig() { try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { return {}; } }
+function saveConfig(patch) { try { fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...loadConfig(), ...patch }, null, 2)); } catch {} }
+function applyTheme(id) {
+  const t = THEMES[id] || THEMES.claude;
+  for (const k of Object.keys(BASE)) C[k] = t.c[k] || BASE[k];
+  return t;
+}
+applyTheme(loadConfig().theme);
 const R = '\x1b[0m', B = '\x1b[1m';
 const fg = c => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
 const bg = c => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
@@ -149,7 +178,7 @@ const CMDS = [
   ['/modelo', 'Elegir modelo (Opus, Sonnet, Haiku)'], ['/add-dir', 'Darme acceso a otra carpeta'],
   ['/proyecto', 'Abrir una carpeta en el explorador'], ['/volver', 'Regresar a la carpeta anterior'],
   ['/rewind', 'Regresar código y conversación a un mensaje anterior'], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude'],
-  ['/version', 'Ver qué versión de CLI Claude tienes abierta'],
+  ['/version', 'Ver qué versión de CLI Claude tienes abierta'], ['/tema', 'Cambiar los colores (con vista previa)'],
   ['/remote-control', 'Seguir esta sesión desde el celular o la web'], ['/claude', 'Abrir Claude Code completo aquí'],
   ['/resume', 'Seguir una conversación o proyecto anterior'], ['/compact', 'Resumir la conversación'], ['/init', 'Crear CLAUDE.md del proyecto'],
   ['/review', 'Revisar cambios'], ['/mcp', 'Conectores MCP'], ['/agents', 'Agentes'], ['/hooks', 'Hooks'], ['/memory', 'Memoria'],
@@ -201,8 +230,12 @@ function doUpdate() {
     } else {
       let nv = '';
       try { nv = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).version; } catch {}
-      CH.msgs.push({ role: 'tool', text: `✓ Descargada la v${nv || '?'} (tienes abierta la v${VERSION})${UPD.notes.length ? ' · ' + UPD.notes.join(' · ') : ''}. Cierra con Ctrl+Q y vuelve a abrir cli-claude para usarla; mientras, puedes seguir trabajando.` });
       UPD.available = 0;
+      const note = `✓ Actualizado de v${VERSION} a v${nv || '?'}${UPD.notes.length ? ' · ' + UPD.notes.join(' · ') : ''}`;
+      if (CH.proc) { // Claude está trabajando: aplicar en cuanto termine, sin cortarlo
+        CH.msgs.push({ role: 'tool', text: `Descargada la v${nv}. Se aplica en cuanto Claude termine.` });
+        const wait = setInterval(() => { if (!CH.proc) { clearInterval(wait); restartInPlace(note); } }, 300);
+      } else restartInPlace(note);
     }
     requestRender();
   });
@@ -325,7 +358,55 @@ function openResume() {
     it,
   })), x => pickSession(x.it));
 }
-function openPicker(title, items, onPick) { S.picker = { title, items, sel: 0, onPick, q: '' }; S.chat = true; S.focus = 'chat'; }
+function openPicker(title, items, onPick, onMove, onCancel) { S.picker = { title, items, sel: 0, onPick, onMove, onCancel, q: '' }; S.chat = true; S.focus = 'chat'; }
+function openThemes() {
+  const cur = loadConfig().theme || 'claude';
+  const ids = Object.keys(THEMES);
+  openPicker('Elegir tema', ids.map(id => ({ title: (id === cur ? '● ' : '  ') + THEMES[id].name, sub: THEMES[id].desc, id })),
+    x => { applyTheme(x.id); saveConfig({ theme: x.id }); S.picker = null; flash(`✓ Tema ${THEMES[x.id].name} guardado`); },
+    x => applyTheme(x.id),
+    () => applyTheme(cur));
+  S.picker.sel = Math.max(0, ids.indexOf(cur));
+}
+
+// ─────────────── reinicio en caliente (para aplicar actualizaciones sin cerrar) ───────────────
+function restartInPlace(note) {
+  if (CH.proc) return flash('Espera a que Claude termine para reiniciar');
+  const state = {
+    note, root: S.root, home: S.home, hist: S.hist, expanded: [...S.expanded], tsel: S.tsel, sidebar: S.sidebar, chat: S.chat, focus: S.focus, cur: S.cur,
+    bufs: S.bufs.map(b => ({ path: b.path, lines: b.dirty ? b.lines : null, dirty: b.dirty, cx: b.cx, cy: b.cy, sx: b.sx, sy: b.sy })),
+    ch: { msgs: CH.msgs, session: CH.session, mode: CH.mode, model: CH.model, dirs: CH.dirs, input: CH.input },
+  };
+  const f = path.join(require('os').tmpdir(), `cli-claude-state-${process.pid}-${Date.now()}.json`);
+  try { fs.writeFileSync(f, JSON.stringify(state)); } catch (e) { return flash('✗ No pude guardar el estado: ' + e.message); }
+  process.stdin.removeAllListeners('keypress');
+  try { process.stdin.setRawMode(false); } catch {}
+  process.stdin.pause();
+  const r = spawnSync(process.execPath, [__filename], { stdio: 'inherit', env: { ...process.env, CLI_CLAUDE_RESTORE: f } });
+  process.exit(r.status || 0);
+}
+function restoreState() {
+  const f = process.env.CLI_CLAUDE_RESTORE;
+  if (!f) return false;
+  delete process.env.CLI_CLAUDE_RESTORE;
+  let st;
+  try { st = JSON.parse(fs.readFileSync(f, 'utf8')); fs.unlinkSync(f); } catch { return false; }
+  Object.assign(S, { root: st.root, home: st.home, hist: st.hist || [], expanded: new Set(st.expanded || []), tsel: st.tsel || 0, sidebar: st.sidebar, chat: st.chat });
+  buildTree();
+  for (const b of st.bufs || []) {
+    if (!b.lines && !fs.existsSync(b.path)) continue;
+    openFile(b.path);
+    const nb = buf();
+    if (!nb || nb.path !== path.resolve(b.path)) continue;
+    if (b.lines) { nb.lines = b.lines; nb.dirty = true; }
+    Object.assign(nb, { cx: b.cx, cy: b.cy, sx: b.sx, sy: b.sy, want: b.cx });
+  }
+  S.cur = clamp(st.cur, -1, S.bufs.length - 1);
+  Object.assign(CH, st.ch || {});
+  if (st.note) CH.msgs.push({ role: 'tool', text: st.note });
+  S.focus = st.focus === 'editor' && !buf() ? 'tree' : st.focus;
+  return true;
+}
 function pickerVisible() {
   const P = S.picker, q = P.q.toLowerCase();
   return q ? P.items.filter(it => (it.title + ' ' + it.sub + ' ' + (it.note || '')).toLowerCase().includes(q)) : P.items;
@@ -495,11 +576,13 @@ function sendChat() {
       case '/version': case '/versión': {
         let disk = '';
         try { disk = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).version; } catch {}
-        CH.msgs.push({ role: 'tool', text: `CLI Claude v${VERSION}` + (disk && disk !== VERSION ? ` · ya descargaste la v${disk}: cierra con Ctrl+Q y vuelve a abrir para usarla` : ' · es la versión que tienes instalada') });
+        if (disk && disk !== VERSION) return restartInPlace(`✓ Cargada la v${disk} (tenías abierta la v${VERSION})`);
+        CH.msgs.push({ role: 'tool', text: `CLI Claude v${VERSION} · es la versión que tienes instalada` });
         return checkUpdate(true);
       }
       case '/actualizar': case '/update': return UPD.available ? doUpdate() : (checkUpdate(false), undefined);
       case '/resume': case '/continuar': return openResume();
+      case '/tema': case '/theme': return openThemes();
       case '/rewind': case '/regresar': return openRewind();
       case '/remote-control': case '/remoto': return openRemote(arg);
       case '/claude': return openFullClaude('');
@@ -596,7 +679,7 @@ function chatLines(width) {
       }
       if (on) selTop = rows.length;
       const st = R + bg(on ? C.selF : C.panel);
-      rows.push([(on ? ' ▌ ' : '   ') + it.title.slice(0, tw - 2), st + fg(on ? [255, 255, 250] : C.fg) + B]);
+      rows.push([(on ? ' ▌ ' : '   ') + it.title.slice(0, tw - 2), st + fg(on ? C.hi : C.fg) + B]);
       rows.push(['   ' + it.sub.slice(0, tw - 2), st + fg(on ? C.accent : C.dim)]);
       if (it.note) rows.push(['   ' + it.note.slice(0, tw - 2), st + fg(C.gutter)]);
       if (on) selBot = rows.length;
@@ -624,7 +707,7 @@ function chatLines(width) {
       let code = false;
       for (const raw of m.text.replace(/^\n+/, '').split('\n')) {
         if (/^\s*```/.test(raw)) { code = !code; rows.push(['  ' + '─'.repeat(Math.min(tw, 20)), P + fg(C.guide)]); continue; }
-        const st = code ? fg(C.str) : /^#+\s/.test(raw) ? fg(C.accent) + B : fg([205, 205, 198]);
+        const st = code ? fg(C.str) : /^#+\s/.test(raw) ? fg(C.accent) + B : fg(C.fg2);
         const clean = code ? raw : raw.replace(/\*\*/g, '').replace(/^#+\s/, '');
         for (const l of wrap(clean, tw)) rows.push(['  ' + l, P + st]);
       }
@@ -674,9 +757,11 @@ function chatKey(str, k) {
     else if (k.name === 'down') P.sel = Math.min(vis.length - 1, P.sel + 1);
     else if (k.name === 'pageup') P.sel = Math.max(0, P.sel - 5);
     else if (k.name === 'pagedown') P.sel = Math.min(vis.length - 1, P.sel + 5);
-    else if (k.name === 'return' || k.name === 'enter') { if (vis[P.sel]) P.onPick(vis[P.sel]); }
+    else if (k.name === 'return' || k.name === 'enter') { if (vis[P.sel]) P.onPick(vis[P.sel]); return; }
     else if (k.name === 'backspace') { P.q = P.q.slice(0, -1); P.sel = 0; }
     else if (isPrintable(str, k)) { P.q += str; P.sel = 0; }
+    const now = pickerVisible()[P.sel];
+    if (P.onMove && now) P.onMove(now);
     return;
   }
   switch (k.name) {
@@ -1046,7 +1131,7 @@ function onKey(str, k) {
   if (name === 'f3') return findNext(S.search, true);
   if (name === 'f5') { buildTree(); S.files = null; return flash('Explorador actualizado'); }
   if (name === 'escape') {
-    if (S.picker) { S.picker = null; return; }
+    if (S.picker) { const P = S.picker; S.picker = null; if (P.onCancel) P.onCancel(); return; }
     if (S.focus === 'chat' && CH.proc) return cancelChat();
     if (S.focus === 'chat') { S.focus = b ? 'editor' : 'tree'; return; }
     S.help = false; S.match = null; return;
@@ -1168,7 +1253,7 @@ function sideRow(r, sw) {
   return seg([
     [' ' + '  '.repeat(it.d), rb],
     [it.isDir ? (S.expanded.has(it.p) ? '▾ ' : '▸ ') : '● ', rb + fg(it.isDir ? C.dim : (ICON[ext] || C.gutter))],
-    [it.name, rb + fg(active ? C.accent : it.isDir ? C.fg : [190, 190, 184]) + (it.isDir ? B : '')],
+    [it.name, rb + fg(active ? C.accent : it.isDir ? C.fg : C.fg2) + (it.isDir ? B : '')],
   ], sw, rb);
 }
 const HELP = [
@@ -1282,6 +1367,7 @@ if (fs.existsSync(target) && fs.statSync(target).isDirectory()) { S.root = targe
 else { S.root = path.dirname(target); buildTree(); openFile(target); reveal(target); }
 S.home = S.root;
 S.focus = 'chat';
+restoreState();
 
 if (SNAPSHOT) {
   const size = (process.env.CLI_CLAUDE_SIZE || '').split('x').map(Number);

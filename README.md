@@ -82,11 +82,12 @@ cli-claude app.js       # abre un archivo
 
 CLI Claude revisa solo si hay una versión nueva al abrirse. Si la hay, verás **⬆ /actualizar** arriba del chat:
 
-- **No te interrumpe:** escribe `/actualizar` y se descarga en segundo plano mientras sigues trabajando. La versión nueva se usa la próxima vez que lo abras.
+- **Se aplica al momento, sin cerrar:** escribe `/actualizar` y CLI Claude descarga la versión nueva y se reinicia solo en un instante. Conserva tus pestañas, el cursor, los cambios sin guardar y la conversación con Claude. Si Claude está trabajando, espera a que termine para no cortarlo.
+- **Para confirmar:** la versión siempre aparece arriba a la izquierda (`◆ CLI Claude v1.3.0`), y también puedes usar `/version`.
 - **No borra nada:** tus proyectos, archivos y conversaciones no se tocan. Si modificaste el código de CLI Claude, no se sobrescribe; te avisa para que decidas.
 - **Desde la terminal:** también puedes usar `cli-claude --update`.
 
-> **¿Instalaste la versión 1.0.0?** Esa versión todavía no tenía `/actualizar`. Actualiza una sola vez a mano y de ahí en adelante será automático:
+> **¿Tienes una versión anterior a la 1.3.0?** Esas versiones no se reinician solas al actualizar. Después de `/actualizar`, cierra con `Ctrl+Q` y vuelve a abrir una vez; desde la 1.3.0 ya no hace falta. Si tienes la 1.0.0, que no tenía `/actualizar`, actualiza a mano una vez:
 > ```bash
 > cd CLI-Claude
 > git pull
@@ -126,6 +127,8 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 | `/rewind` | **Regresar en el tiempo:** eliges un mensaje anterior y se deshacen los cambios que Claude hizo a tus archivos desde ahí. La conversación también regresa a ese punto. |
 | `/remote-control` | **Seguir desde el celular o la web:** activa el control remoto en un solo paso. Abre [claude.ai/code](https://claude.ai/code) o la app de Claude y entra a la sesión. Escribe `/exit` para volver al IDE. |
 | `/modelo` | **Selector de modelo:** Opus, Sonnet o Haiku, con las flechas. El modelo activo se ve arriba del chat. |
+| `/tema` | **Cambiar colores:** Claude, Medianoche, Bosque, Uva o Claro. Se ven en vivo mientras te mueves por la lista, `Esc` deja los colores que tenías y tu elección se guarda. |
+| `/version` | Ver qué versión tienes abierta. |
 | `/nuevo` | Empezar una conversación nueva. |
 | `/permisos` | Permitir que Claude ejecute comandos (instalar paquetes, correr pruebas…). Vuelve a escribirlo para quitar el permiso. |
 | `/add-dir ruta` | Darle acceso a otra carpeta. |
