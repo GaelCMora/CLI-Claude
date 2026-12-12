@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.6.6
+- **+ en verde y − en rojo** en cada edición de Claude (`› Edit app.js +5 −1`).
+- **Conteo exacto:** en archivos grandes con cambios separados salían números enormes (`+2401 −2342`). Ahora se usa el algoritmo de Myers (el de `git diff`) y cada edición cuenta solo sus propias líneas.
+
 ## 1.6.5
 - **Inicio con tus sesiones recientes:** al abrir CLI Claude, el panel central muestra las últimas 7 conversaciones. ↑↓ y Enter (o 1-9) para continuar; empieza a escribir para una nueva. Se desactiva con `"startScreen": false` en `~/.cli-claude.json`.
 - **Sin avisos de revisión:** Claude cambia los archivos directo, sin el aviso "Alt+A aceptar / Alt+R rechazar". Si algo no te gusta, `/rewind` o `/rechazar` siguen disponibles.

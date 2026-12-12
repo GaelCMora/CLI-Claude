@@ -53,6 +53,13 @@ test('no menciona marcas de otros editores', () => {
     assert(!/vs ?code|visual studio|cursor\.(sh|com)/i.test(t), `${f} menciona otro editor`);
   }
 });
+test('cuenta bien las líneas agregadas y quitadas (archivo grande, cambios separados)', () => {
+  const r = JSON.parse(spawnSync(process.execPath, [CLI, '--selftest-diff'], { encoding: 'utf8' }).stdout);
+  assert(r[0][0] === 2 && r[0][1] === 2, `dos líneas cambiadas lejos: esperaba +2 −2, salió +${r[0][0]} −${r[0][1]}`);
+  assert(JSON.stringify(r[0][2].sort((a, b) => a - b)) === '[10,2900]', 'marcó líneas equivocadas: ' + r[0][2]);
+  assert(r[1][0] === 5 && r[1][1] === 0, `5 líneas insertadas: salió +${r[1][0]} −${r[1][1]}`);
+  assert(r[2][0] === 0 && r[2][1] === 3, `3 líneas quitadas: salió +${r[2][0]} −${r[2][1]}`);
+});
 test('dibuja la pantalla de bienvenida', () => {
   fs.writeFileSync(cfg, JSON.stringify({ startScreen: false }));
   const rows = screen({ CLI_CLAUDE_FOCUS: 'tree' });

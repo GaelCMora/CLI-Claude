@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.6.5';
+const VERSION = '1.6.6';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -56,7 +56,7 @@ if (process.argv.includes('--update')) {
   const r = spawnSync('git', ['-C', path.resolve(__dirname, '..'), 'pull', '--ff-only'], { stdio: 'inherit' });
   process.exit(r.status || 0);
 }
-if (!SNAPSHOT && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+if (!SNAPSHOT && !process.argv.includes('--selftest-diff') && (!process.stdin.isTTY || !process.stdout.isTTY)) {
   console.error('CLI Claude necesita una terminal interactiva.');
   process.exit(1);
 }
@@ -825,7 +825,10 @@ function onClaudeEvent(e) {
       if (fp && /^(Write|Edit|MultiEdit)$/.test(c.name)) {
         const i = c.input;
         const snippet = i.new_string || (i.edits && i.edits[0] && i.edits[0].new_string) || '';
-        CH.pending[c.id] = { p: path.resolve(S.home, fp), snippet, msg: toolMsg };
+        const abs = path.resolve(S.home, fp);
+        let before = null; // contenido justo antes de ESTA edición, para contar sus +/−
+        try { before = fs.existsSync(abs) ? fs.readFileSync(abs) : null; } catch {}
+        CH.pending[c.id] = { p: abs, snippet, msg: toolMsg, before };
       }
     }
   } else if (e.type === 'user' && e.message && Array.isArray(e.message.content)) {
@@ -836,8 +839,8 @@ function onClaudeEvent(e) {
       reloadFromDisk();
       if (!c.is_error) {
         showInEditor(pend.p, pend.snippet);
-        const d = markChanges(pend.p);
-        if (d && pend.msg) pend.msg.text += `   +${d.add} −${d.del}`;
+        const d = markChanges(pend.p, pend.before);
+        if (d && pend.msg) { pend.msg.add = d.add; pend.msg.del = d.del; }
       }
     }
   } else if (e.type === 'result') {
@@ -1071,7 +1074,13 @@ function chatLines(width) {
         for (const l of wrap(clean, tw)) rows.push(['  ' + l, P + st]);
       }
     } else if (m.role === 'tool') {
-      wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  › ') + l, P + fg(C.dim)]));
+      const counts = m.add !== undefined ? `   +${m.add} −${m.del}` : '';
+      const lines = wrap(m.text, Math.max(8, tw - 3 - counts.length));
+      lines.forEach((l, i) => {
+        const row = [[(i ? '    ' : '  › ') + l, P + fg(C.dim)]];
+        if (counts && i === lines.length - 1) row.push(['   ', P], ['+' + m.add, P + fg(C.str) + B], [' ', P], ['−' + m.del, P + fg(C.key) + B]); // + verde, − rojo
+        rows.push(row);
+      });
     } else if (m.role === 'usage') {
       wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ◦ ') + l, P + fg(C.gutter)]));
     } else if (m.role === 'tip') {
@@ -1132,7 +1141,7 @@ function chatRow(r, cw, H, lines) {
   if (r <= body) {
     const start = Math.max(0, lines.length - body - CH.scroll);
     const L = lines[start + r - 1];
-    return L ? seg([L], cw, P) : seg([], cw, P);
+    return L ? seg(Array.isArray(L[0]) ? L : [L], cw, P) : seg([], cw, P); // una fila puede tener varios colores
   }
   if (r === H - 2) { // línea de estado: modo + mini barra de uso
     const md = MODES.find(m => m.id === CH.mode) || MODES[0];
@@ -2210,29 +2219,62 @@ function refreshGit() {
 }
 
 // ═══════════════════════ marcas de lo que cambió Claude ═══════════════════════
-function lineDiff(a, b) { // devuelve líneas añadidas/cambiadas en b y puntos de borrado
+// Diff de líneas con el algoritmo de Myers (el de `git diff`): exacto y rápido cuando hay pocos cambios,
+// aunque el archivo tenga miles de líneas. Devuelve las líneas agregadas (índices en b), los puntos donde
+// se borró algo (índices en b) y cuántas líneas se agregaron y quitaron.
+function lineDiff(a, b) {
   let s = 0; while (s < a.length && s < b.length && a[s] === b[s]) s++;
   let ea = a.length, eb = b.length; while (ea > s && eb > s && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
-  const A = a.slice(s, ea), Bm = b.slice(s, eb), add = new Set(), del = new Set();
-  if (A.length * Bm.length > 2.5e6) { for (let i = s; i < eb; i++) add.add(i); if (A.length > Bm.length) del.add(eb); return { add, del }; }
-  const n = A.length, m = Bm.length, L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === Bm[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  let i = 0, j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && A[i] === Bm[j]) { i++; j++; }
-    else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { add.add(s + j); j++; }
-    else { del.add(s + j); i++; }
+  const A = a.slice(s, ea), Bm = b.slice(s, eb), n = A.length, m = Bm.length;
+  const add = new Set(), del = new Set();
+  let nAdd = 0, nDel = 0;
+  const max = n + m, off = max + 1, MAXD = 600;
+  const v = new Int32Array(2 * max + 3), trace = [];
+  let found = n === 0 && m === 0;
+  for (let d = 0; d <= Math.min(max, MAXD) && !found; d++) {
+    trace.push(v.slice());
+    for (let k = -d; k <= d; k += 2) {
+      let x = (k === -d || (k !== d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && A[x] === Bm[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) { found = true; break; }
+    }
   }
-  return { add, del };
+  if (!found) { // demasiados cambios para marcarlos uno por uno: se marca el bloque completo
+    for (let i = s; i < eb; i++) add.add(i);
+    if (n) del.add(eb);
+    return { add, del, nAdd: m, nDel: n };
+  }
+  let x = n, y = m;
+  for (let d = trace.length - 1; d > 0; d--) {
+    const vv = trace[d], k = x - y;
+    const pk = (k === -d || (k !== d && vv[off + k - 1] < vv[off + k + 1])) ? k + 1 : k - 1;
+    const px = vv[off + pk], py = px - pk;
+    while (x > px && y > py) { x--; y--; } // deshacer la diagonal (líneas iguales)
+    if (x === px) { add.add(s + py); nAdd++; } // se agregó la línea py de b
+    else { del.add(s + py); nDel++; } // se quitó la línea px de a (justo antes de py en b)
+    x = px; y = py;
+  }
+  return { add, del, nAdd, nDel };
 }
-function markChanges(p) {
+if (process.argv.includes('--selftest-diff')) { // usado por test/run.js
+  const base = Array.from({ length: 3000 }, (_, i) => 'linea ' + i);
+  const lejos = base.slice(); lejos[10] = 'cambio A'; lejos[2900] = 'cambio B';
+  const inserta = base.slice(); inserta.splice(100, 0, 'n1', 'n2', 'n3', 'n4', 'n5');
+  const quita = base.slice(); quita.splice(50, 3);
+  const r = [lineDiff(base, lejos), lineDiff(base, inserta), lineDiff(base, quita)].map(d => [d.nAdd, d.nDel, [...d.add].slice(0, 5)]);
+  console.log(JSON.stringify(r)); process.exit(0);
+}
+const toLines = buf => buf === null || buf === undefined ? [] : buf.toString('utf8').replace(/^﻿/, '').split(/\r?\n/);
+function markChanges(p, beforeThisEdit) {
   const before = CH.turnStart[p];
   const b = S.bufs.find(x => x.path === p);
   if (!b || before === undefined) return null;
-  const old = before === null ? [] : before.toString('utf8').replace(/^﻿/, '').split(/\r?\n/);
-  const d = lineDiff(old, b.lines);
-  b.marks = d;
-  return { add: d.add.size, del: Math.max(0, old.length - (b.lines.length - d.add.size)) };
+  b.marks = lineDiff(toLines(before), b.lines); // barras verdes: todo lo que cambió en esta respuesta
+  if (beforeThisEdit === undefined) return null;
+  const d = lineDiff(toLines(beforeThisEdit), b.lines); // +N −N: solo esta edición
+  return { add: d.nAdd, del: d.nDel };
 }
 
 // ═══════════════════════ revisar cambios de Claude: aceptar / rechazar ═══════════════════════
