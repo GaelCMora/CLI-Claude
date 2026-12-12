@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.11.0
+- **El celular se ve como el CLI:** con los colores de tu tema, en tu idioma y con los +/− en verde y rojo.
+- **Foto desde el celular:** toma una o elige de la galería y Claude la ve.
+- **`/movil fuera`:** úsalo desde cualquier red por un túnel cifrado de Cloudflare (necesita `cloudflared`). Clave de 8 caracteres; se anula tras 5 intentos fallidos y el modo Todo queda bloqueado desde fuera.
+- **Avisos más suaves** en el chat: solo la marca lleva color.
+- **Arreglado:** al leer una foto temporal, el explorador ya no se cambia a la carpeta temporal.
+
 ## 1.10.1
 - **Arreglo para la pantalla descuadrada tras `/actualizar`:** el reinicio deja la terminal limpia, el tamaño de la ventana se revisa solo y, si no cuadra, el texto se recorta en vez de desplazar la pantalla.
 - Reiniciar ya no deja ocupado el puerto de `/movil`.

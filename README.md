@@ -96,13 +96,30 @@ Presiona la tecla **Windows**, escribe **CLI Claude** y Enter, igual que con cmd
 
 ### Desde el celular: `/movil`
 
-Escribe `/movil` en CLI Claude. Aparece una dirección (por ejemplo `http://192.168.0.14:8765`) y una clave de 6 dígitos. En tu celular, conectado a la misma WiFi, abre la dirección, escribe la clave y ya puedes hablar con Claude desde ahí. Es la misma conversación: lo que escribes en un lado aparece en el otro.
+Es la misma conversación en tu celular: se ve como el CLI, con tu tema, y puedes escribir, mandar fotos, parar a Claude y ejecutar un plan del orquestador.
 
-- La clave vence en 5 minutos y se usa una sola vez. Cada `/movil` genera una nueva.
-- Solo funciona en la red local (tu WiFi). No se abre nada a internet.
-- Los comandos con `/` se escriben en la computadora.
-- `/movil-off` lo apaga. Al cerrar CLI Claude también se apaga.
-- Windows puede preguntarte si permites el acceso: acéptalo solo en redes privadas.
+| Comando | Desde dónde funciona |
+|---|---|
+| `/movil` | Tu misma red WiFi |
+| `/movil fuera` | Cualquier red (datos móviles incluidos) |
+| `/movil-off` | Lo apaga |
+
+Aparece una dirección y una clave. Abre la dirección en el navegador del celular y escribe la clave.
+
+**Para `/movil fuera`** instala una sola vez `cloudflared` (gratis, sin cuenta) y abre CLI Claude de nuevo:
+
+```powershell
+winget install --id Cloudflare.cloudflared
+```
+
+El túnel sale desde tu computadora: no abre puertos ni muestra tu IP. La dirección cambia cada vez.
+
+**Seguridad**
+- Quien tenga la dirección y la clave puede pedirle cambios a Claude en tu computadora: no las compartas.
+- La clave vence en 5 minutos, sirve una vez y se anula tras 5 intentos fallidos.
+- Los comandos con `/` no se aceptan desde el celular, y desde fuera tampoco el modo Todo.
+- El tráfico del túnel pasa por Cloudflare, que lo cifra hasta sus servidores y de ahí a tu computadora.
+- En una computadora del trabajo, revisa que las reglas de tu empresa permitan túneles.
 
 ### Idioma
 

@@ -72,6 +72,20 @@ test('el orquestador manda lo chico directo y solo orquesta lo grande', () => {
   const r = JSON.parse(spawnSync(process.execPath, [CLI, '--selftest-route', JSON.stringify(cases.map(c => c[0]))], { encoding: 'utf8' }).stdout);
   cases.forEach(([q, want], i) => assert(r[i] === want, `"${q}" → ${r[i]}, esperaba ${want}`));
 });
+const movil = mode => JSON.parse(spawnSync(process.execPath, [path.join(__dirname, 'movil-client.js'), mode], { encoding: 'utf8', timeout: 30000 }).stdout);
+test('/movil: clave de un solo uso, sin fugas y la foto llega a Claude', () => {
+  const r = movil('casa');
+  assert(r.page === 200 && r.csp && r.anon === 401, 'página o acceso sin clave: ' + [r.page, r.csp, r.anon]);
+  assert(r.login === 200 && r.reuse === 401, 'la clave debe servir una sola vez: ' + [r.login, r.reuse]);
+  assert(!r.leak && r.unchanged, 'la clave se filtra o se reenvía todo sin cambios');
+  assert(r.slash === 400 && r.form === 415 && r.badImage === 400, 'aceptó algo que debía rechazar: ' + [r.slash, r.form, r.badImage]);
+  assert(r.photo === 200 && r.attached, 'la foto no llegó a Claude');
+});
+test('/movil fuera: túnel, cookie segura y la clave se anula tras 5 fallos', () => {
+  const r = movil('fuera');
+  assert(r.screen.includes('https://prueba-de-test.trycloudflare.com'), 'no mostró la dirección del túnel');
+  assert(r.anon === 401 && r.afterFive === 401, 'la clave seguía viva tras 5 fallos: ' + r.afterFive);
+});
 test('con idioma inglés muestra el tutorial en inglés', () => {
   writeCfg({ lang: 'en', tutorialDone: false });
   const all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');
