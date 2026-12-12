@@ -182,6 +182,27 @@ Cada modelo hace lo que mejor le sale, y lo caro se usa poco:
 - `/orquestar` lo enciende o apaga (se recuerda). `/orquestar <tarea>` fuerza el plan completo para esa tarea aunque parezca chica.
 - En modo Plan se queda en el plan de Opus, sin cambiar nada.
 
+#### Con y sin orquestador
+
+| | Sin orquestador | Con orquestador |
+|---|---|---|
+| **Pregunta corta** | Usa el modelo que elegiste en `/modelo` (si es Opus, lo pagas como Opus) | Haiku directo |
+| **Tarea chica** | El modelo que elegiste | Sonnet directo, sin pasos extra |
+| **Tarea grande** | Un solo modelo explora, piensa y edita todo | Haiku busca, Opus solo planea, Sonnet edita |
+| **Explorar el código** | El modelo busca y lee archivos, y cada búsqueda vuelve a enviar todo lo anterior | El IDE busca en tus archivos: **0 tokens** |
+| **Arranque de cada llamada** | ~28k tokens (instrucciones y herramientas de Claude Code) | Haiku y Opus: ~600 tokens; Sonnet sí arranca completo porque es el que edita |
+| **Uso de Opus** | Todo el trabajo, si lo tienes elegido | Solo el plan: ~3–5k tokens |
+| **Antes de cambiar archivos** | Empieza directo | Ves el plan y lo puedes ajustar |
+| **Cuándo conviene** | Tareas de un paso, o si quieres un solo modelo de principio a fin | Uso diario, sobre todo si se te acaban los límites |
+
+**Mediciones reales en este repo:**
+- Dejar a un modelo explorar libre para ubicar dónde agregar un comando: **~300k tokens** de entrada en 12 búsquedas.
+- Con el orquestador, para la misma tarea, el plan de Opus usó **3.3k tokens** de entrada y salió con archivos, funciones y líneas exactas.
+
+Los números cambian según tu proyecto y tu pedido.
+
+**Cuándo apagarlo:** si una tarea necesita que el mismo modelo piense *mientras* edita, por ejemplo depurar algo difícil probando y corrigiendo, usa `/orquestar` para apagarlo y elige Opus en `/modelo`.
+
 ### Gasta menos tokens
 
 CLI Claude te avisa cuando una conversación ya es muy larga y te sugiere `/compact` o `/nuevo`. `/consejos` muestra lo que llevas gastado y las mejores prácticas:
