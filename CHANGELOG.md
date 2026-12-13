@@ -1,5 +1,8 @@
 # Cambios
 
+## 1.15.0
+- **`/remote-control` ahora es la misma conversación:** lo que escribes en el IDE se ve en la app de Claude y al revés, sin crear copias ni salir del IDE. Necesita que CLI Claude siga abierto.
+
 ## 1.14.2
 - Diagnóstico temporal: un clic en el chat avisa en qué fila cayó y si hay botón de copiar ahí.
 

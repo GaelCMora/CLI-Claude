@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.14.2';
+const VERSION = '1.15.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -811,6 +811,7 @@ function restartInPlace(note) {
   process.stdin.removeAllListeners('data');
   if (S.keys) S.keys.removeAllListeners('keypress');
   movilClose(); // si no, el proceso viejo se queda con el puerto y el túnel
+  rcReset();
   process.stdout.removeAllListeners('resize');
   leaveScreen();
   try { process.stdin.setRawMode(false); } catch {}
@@ -1452,16 +1453,21 @@ function sendChat() {
   const sent = body.startsWith('/') ? body + (body.startsWith('/compact') ? '' : '\n\n' + ctx.trim()) : ctx + body;
   const addDirs = [...new Set(imgs.map(f => path.dirname(f)))].filter(d => !isInside(d, S.home));
   let model = CH.model;
-  if ((ORCH.on || CH.forceOrch) && !body.startsWith('/')) { // el orquestador decide (sin gastar tokens) qué camino toma
+  if ((ORCH.on || CH.forceOrch) && !body.startsWith('/') && !RC.proc) { // el orquestador decide (sin gastar tokens) qué camino toma
     const r = CH.forceOrch ? { kind: 'grande' } : routeTask(body);
     CH.forceOrch = false;
     if (r.kind === 'grande') return orchestrate(body, ctx, addDirs);
     CH.msgs.push({ role: 'tool', text: r.kind === 'pregunta' ? tr('Pregunta corta → Haiku directo (lo más barato)', 'Short question → Haiku directly (the cheapest)') : tr('Tarea chica → Sonnet directo (sin orquestar, para ahorrar)', 'Small task → Sonnet directly (no orchestration, to save)') });
     model = r.model;
   }
-  launchTurn(sent, { model, addDirs, status: body.startsWith('/compact') ? tr('resumiendo la conversación', 'summarizing the conversation') : '' });
+  // con control remoto el contexto va después, para que en el celular se lea primero tu mensaje
+  launchTurn(RC.proc && !body.startsWith('/') ? body + '\n\n' + ctx.trim() : sent, { model, addDirs, status: body.startsWith('/compact') ? tr('resumiendo la conversación', 'summarizing the conversation') : '' });
 }
 function launchTurn(sent, { model, addDirs = [], status = '' } = {}) {
+  if (RC.proc) {
+    if (CH.session === RC.session) return rcTurn(sent);
+    rcReset(); CH.msgs.push({ role: 'tool', text: tr('Cambiaste de conversación: apagué el control remoto. Escribe /remote-control para encenderlo en esta.', 'You switched conversations: remote control was turned off. Type /remote-control to turn it on here.') });
+  }
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', CH.mode];
   for (const d of addDirs) args.push('--add-dir', quote(d));
   if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session);
@@ -1515,6 +1521,7 @@ function launchTurn(sent, { model, addDirs = [], status = '' } = {}) {
 function cancelChat() {
   const p = CH.proc;
   if (!p) return;
+  if (p === RC.proc) { RC.stopping = true; CH.status = 'deteniendo'; rcControl('stop', { subtype: 'interrupt' }); return CH.msgs.push({ role: 'error', text: tr('Cancelado', 'Cancelled') }); }
   CH.proc = null; CH.status = '';
   // shell:true crea un proceso intermedio: hay que cerrar todo el grupo, no solo el shell
   try { IS_WIN ? spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F']) : process.kill(-p.pid, 'SIGTERM'); } catch { try { p.kill(); } catch {} }
@@ -1713,7 +1720,7 @@ function chatLines(width) {
       rows.push(['', P], [' ● Control remoto activo', P + fg(C.str) + B]);
       wrap(tr('Ábrelo en el celular (app de Claude) o en el navegador:', 'Open it on your phone (Claude app) or in the browser:'), tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.fg)]));
       wrap(m.text, tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.fn) + '\x1b[4m']));
-      wrap('Es una copia de esta conversación: lo que hagas en el celular no choca con el IDE. Sigue encendido aunque cierres el IDE · /remote-off para apagarlo', tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.dim)]));
+      wrap(tr('Es la misma conversación: lo que escribas aquí se ve en el celular y al revés. Deja CLI Claude abierto · /remote-off para apagarlo', 'Same conversation: what you type here shows on your phone and back. Keep CLI Claude open · /remote-off to turn it off'), tw - 2).forEach(l => rows.push(['  ' + l, P + fg(C.dim)]));
     } else wrap(m.text, tw - 3).forEach((l, i) => rows.push([(i ? '    ' : '  ✗ ') + l, P + fg(C.key)]));
     prev = /^(tool|usage|tip|remote|plan)$/.test(m.role) ? prev : m.role;
   }
@@ -1788,7 +1795,7 @@ function chatRow(r, cw, H, lines) {
   const P = R + bg(C.panel);
   if (r === 0) {
     const focus = S.focus === 'chat';
-    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '↑ /actualizar ' : '', P + fg(C.str) + B], [RC.id ? '● remoto ' : RC.state ? '○ remoto… ' : '', P + fg(C.str) + B], [ORCH.on ? '◈ orquestado ' : `· ${modelName()}`, P + fg(ORCH.on ? C.kw : C.dim)]], cw, P);
+    return seg([[' ◆ CLAUDE ', P + fg(focus ? C.accent : C.dim) + B], [UPD.available ? '↑ /actualizar ' : '', P + fg(C.str) + B], [RC.url ? '● remoto ' : RC.proc ? '○ remoto… ' : '', P + fg(C.str) + B], [ORCH.on ? '◈ orquestado ' : `· ${modelName()}`, P + fg(ORCH.on ? C.kw : C.dim)]], cw, P);
   }
   const il = inputLines(cw, H), body = H - 2 - il.length;
   if (r <= body) {
@@ -2805,70 +2812,110 @@ function takeImagePaths(text) { // rutas de imágenes arrastradas a la terminal 
   return { found, rest: found.length ? rest : text };
 }
 
-// ═══════════════════════ control remoto en segundo plano ═══════════════════════
-// Usa `claude --bg --remote-control`: la sesión corre aparte y tú sigues en el IDE.
-const RC = { id: null, url: '', state: '' };
-function runClaude(args, cb) {
-  const p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN });
-  let out = '';
-  p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
-  p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
-  p.on('error', e => cb(e.message)); p.on('close', () => cb(out));
+// ═══════════════════ control remoto: el mismo chat en el IDE y en la app de Claude ═══════════════════
+// Mientras está encendido hay un solo proceso de Claude que se queda abierto. Lo que escribes aquí entra
+// por él, y lo que escribes en el celular sale por él: es la misma conversación, sin copias.
+const RC = { proc: null, url: '', state: '', session: null, sent: new Set(), mode: null, model: null, stopping: false };
+const rcSend = o => { try { RC.proc && RC.proc.stdin.write(JSON.stringify(o) + '\n'); } catch {} };
+const rcControl = (id, request) => rcSend({ type: 'control_request', request_id: id, request });
+function rcReset() { // suelta el proceso (si sigue vivo se cierra solo al terminar su entrada)
+  const p = RC.proc;
+  if (!p) return;
+  rcControl('off', { subtype: 'remote_control', enabled: false });
+  RC.proc = null; RC.url = ''; RC.state = ''; RC.session = null; RC.sent.clear();
+  if (CH.proc === p) { CH.proc = null; CH.status = ''; }
+  try { p.stdin.end(); } catch {}
+  setTimeout(() => { try { p.kill(); } catch {} }, 3000).unref();
 }
+function rcFail(msg) { rcReset(); CH.msgs.push({ role: 'error', text: msg }); requestRender(); }
 function startRemote(name) {
-  if (RC.id) return showRemote();
-  if (RC.state) return flash(tr('El control remoto ya se está iniciando…', 'Remote control is already starting…'));
-  RC.state = 'iniciando';
-  CH.msgs.push({ role: 'tool', text: 'Iniciando control remoto en segundo plano…' });
-  const rcName = String(name || 'CLI Claude · ' + path.basename(S.home)).replace(/^-+/, '').slice(0, 80) || 'CLI Claude'; // nunca empieza con "-"
-  const args = ['--bg', '--remote-control', rcName];
-  // --fork-session: el control remoto sigue en una COPIA con todo el historial,
-  // así el chat del IDE no choca con la sesión que corre en segundo plano.
-  if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session, '--fork-session');
+  if (RC.proc) return RC.url ? showRemote() : flash(tr('El control remoto ya se está iniciando…', 'Remote control is already starting…'));
+  if (CH.proc) return flash(tr('Espera a que Claude termine para encender el control remoto', 'Wait for Claude to finish before turning on remote control'));
+  const rcName = String(name || 'CLI Claude · ' + path.basename(S.root)).replace(/^-+/, '').slice(0, 80) || 'CLI Claude';
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages', '--permission-mode', CH.mode];
+  if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session);
   if (CH.model && SAFE_ID.test(CH.model)) args.push('--model', CH.model);
-  runClaude(args, out => {
-    const m = String(out).match(/backgrounded · (\w+)/);
-    if (!m) {
-      RC.state = '';
-      CH.msgs.push({ role: 'error', text: /not trusted/i.test(out)
-        ? 'Claude Code todavía no confía en esta carpeta. Escribe /claude, acepta "Trust this folder", sal con /exit y vuelve a usar /remote-control.'
-        : 'No pude iniciar el control remoto: ' + String(out).trim().split('\n').pop() });
-      return requestRender();
+  for (const d of new Set([privDir(), ...extraDirs()])) args.push('--add-dir', quote(d));
+  let p;
+  try { p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN }); }
+  catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
+  Object.assign(RC, { proc: p, url: '', state: 'iniciando', session: CH.session, mode: CH.mode, model: CH.model, name: rcName });
+  CH.msgs.push({ role: 'tool', text: tr('Encendiendo el control remoto…', 'Turning on remote control…') });
+  let acc = '', err = '';
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', d => {
+    acc += d;
+    let i;
+    while ((i = acc.indexOf('\n')) >= 0) {
+      const line = acc.slice(0, i); acc = acc.slice(i + 1);
+      if (line.trim() && RC.proc === p) { try { rcEvent(JSON.parse(line)); } catch {} }
     }
-    RC.id = m[1]; saveConfig({ remote: RC.id });
-    pollRemote(0);
-  });
-}
-function pollRemote(n) {
-  if (!RC.id) return;
-  runClaude(['logs', RC.id], out => {
-    const url = String(out).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').match(/https:\/\/claude\.ai\/code\/\S+/);
-    if (url) { RC.url = url[0]; RC.state = 'activo'; showRemote(); return requestRender(); }
-    if (n < 20) setTimeout(() => pollRemote(n + 1), 1500);
-    else { RC.state = 'activo'; CH.msgs.push({ role: 'tool', text: `Control remoto encendido (sesión ${RC.id}). Búscala en claude.ai/code o en la app de Claude.` }); requestRender(); }
-  });
-}
-function showRemote() {
-  CH.msgs.push({ role: 'remote', text: RC.url || `sesión ${RC.id}` });
-}
-function stopRemote() {
-  if (!RC.id) return flash(tr('El control remoto no está encendido', 'Remote control is not on'));
-  const id = RC.id;
-  RC.id = null; RC.url = ''; RC.state = ''; saveConfig({ remote: null });
-  runClaude(['stop', id], () => runClaude(['rm', id], () => {}));
-  CH.msgs.push({ role: 'tool', text: tr('Control remoto apagado. La conversación queda guardada: /resume la muestra.', 'Remote control off. The conversation is saved: /resume shows it.') });
-}
-function restoreRemote() { // al abrir el IDE: ¿sigue viva la sesión remota de la vez pasada?
-  const id = loadConfig().remote;
-  if (!id) return;
-  runClaude(['agents', '--json'], out => {
-    try {
-      const list = JSON.parse(String(out).slice(String(out).indexOf('[')));
-      if (list.some(a => a.id === id)) { RC.id = id; RC.state = 'activo'; pollRemote(15); }
-      else saveConfig({ remote: null });
-    } catch {}
     requestRender();
   });
+  p.stderr.on('data', d => { err = (err + d).slice(-2000); });
+  p.stdin.on('error', () => {});
+  p.on('error', e => { if (RC.proc === p) rcFail(tr('No pude iniciar claude: ', 'Could not start claude: ') + e.message); });
+  p.on('close', () => { if (RC.proc === p) rcFail(tr('El control remoto se apagó: ', 'Remote control stopped: ') + (err.trim().split('\n').pop() || tr('claude terminó', 'claude exited'))); });
+  setTimeout(() => { if (RC.proc === p && !RC.url) rcFail(tr('El control remoto no respondió en 30 segundos', 'Remote control did not answer in 30 seconds')); }, 30000).unref();
+  rcControl('init', { subtype: 'initialize' });
+}
+function rcBusy() { // empieza un turno (lo pediste aquí o desde el celular)
+  if (CH.proc) return;
+  CH.proc = RC.proc; CH.status = ''; CH.gotResult = false; RC.stopping = false;
+  Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDSL()[Math.floor(Math.random() * WORDSL().length)] });
+}
+function rcTurnEnd() {
+  CH.proc = null; CH.status = '';
+  collectReview();
+  if (Date.now() - TURN.start > 10000 && !SNAPSHOT) process.stdout.write('\x07');
+  if (CH.queue.length) setTimeout(() => { if (!CH.proc && CH.queue.length) { CH.input = CH.queue.shift(); sendChat(); requestRender(); } }, 50);
+  reloadFromDisk();
+}
+function rcTurn(sent) { // un mensaje escrito en el IDE, por el mismo proceso que ve el celular
+  if (CH.mode !== RC.mode) { RC.mode = CH.mode; rcControl('mode', { subtype: 'set_permission_mode', mode: CH.mode }); }
+  if (CH.model && CH.model !== RC.model) { RC.model = CH.model; rcControl('model', { subtype: 'set_model', model: CH.model }); }
+  rcBusy();
+  CH.curCp = CH.checkpoints[sent] = {};
+  const uuid = require('crypto').randomUUID();
+  RC.sent.add(uuid);
+  rcSend({ type: 'user', uuid, session_id: CH.session || '', parent_tool_use_id: null, message: { role: 'user', content: sent } });
+}
+function rcEvent(e) {
+  if (e.type === 'control_response') {
+    const r = e.response || {};
+    if (r.request_id === 'init') return rcControl('on', { subtype: 'remote_control', enabled: true, name: RC.name });
+    if (r.request_id !== 'on') return;
+    const url = r.subtype === 'success' && r.response && r.response.session_url;
+    if (!url) return rcFail(tr('No pude encender el control remoto: ', 'Could not turn on remote control: ') + (r.error || tr('sin dirección', 'no address')));
+    RC.url = url; RC.state = 'activo';
+    return showRemote();
+  }
+  if (e.type === 'control_request') // nada que autorizar desde aquí: se contesta para no dejarlo esperando
+    return rcSend({ type: 'control_response', response: { subtype: 'error', request_id: e.request_id, error: 'no disponible en CLI Claude' } });
+  if (e.type === 'user' && e.message && !e.parent_tool_use_id && !e.isSynthetic) {
+    const c = e.message.content;
+    const toolResult = Array.isArray(c) && c.some(x => x.type === 'tool_result');
+    if (!toolResult) {
+      if (e.uuid && RC.sent.has(e.uuid)) return; // es el eco de lo que escribiste aquí
+      const text = (typeof c === 'string' ? c : (c || []).map(x => x.type === 'text' ? x.text : x.type === 'image' ? '[imagen]' : '').join('\n')).trim();
+      if (!text || text.startsWith('<') || text.startsWith('[Request interrupted')) return;
+      CH.msgs.push({ role: 'user', text }); CH.scroll = 0; S.start = null;
+      return rcBusy();
+    }
+  }
+  if (e.type === 'stream_event' || e.type === 'assistant') rcBusy();
+  if (e.type === 'result' && RC.stopping) e.is_error = false; // lo detuviste tú: no es un error
+  onClaudeEvent(e);
+  if (e.session_id) RC.session = e.session_id;
+  if (e.type === 'result') rcTurnEnd();
+}
+function showRemote() {
+  CH.msgs.push({ role: 'remote', text: RC.url });
+}
+function stopRemote() {
+  if (!RC.proc) return flash(tr('El control remoto no está encendido', 'Remote control is not on'));
+  rcReset();
+  CH.msgs.push({ role: 'tool', text: tr('Control remoto apagado. La conversación sigue aquí.', 'Remote control off. The conversation stays here.') });
 }
 
 // ═══════════════════════ skills ═══════════════════════
@@ -3301,7 +3348,6 @@ readline.emitKeypressEvents(keys, { escapeCodeTimeout: 50 });
 process.stdin.setRawMode(true);
 process.stdin.resume();
 S.keys = keys;
-restoreRemote();
 process.on('SIGINT', () => {}); // Ctrl+C mientras corre un comando no debe cerrar el editor
 process.on('exit', () => {
   try { process.stdin.setRawMode(false); } catch {}

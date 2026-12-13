@@ -135,6 +135,26 @@ test('los botones ⧉ copian el mensaje, el código y la tabla', () => {
   assert(table === 'A\tB\nx\ty', 'tabla mal copiada: ' + JSON.stringify(table));
   assert(all === reply, 'mensaje mal copiado: ' + JSON.stringify(all));
 });
+test('control remoto: misma conversación en el IDE y en el celular', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rc-test-'));
+  const claude = path.join(dir, 'claude.js'), log = path.join(dir, 'recibido.txt');
+  fs.writeFileSync(claude, [
+    "const fs=require('fs'),o=x=>console.log(JSON.stringify(x));let b='';",
+    "fs.appendFileSync(" + JSON.stringify(log) + ",JSON.stringify(process.argv.slice(2))+'\\n');",
+    "const say=t=>{o({type:'stream_event',event:{type:'content_block_delta',index:0,delta:{type:'text_delta',text:t}}});o({type:'result',session_id:'s1',usage:{}})};",
+    "process.stdin.on('data',d=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);fs.appendFileSync(" + JSON.stringify(log) + ",JSON.stringify(m)+'\\n');",
+    "if(m.type==='control_request'){const s=m.request.subtype;o({type:'control_response',response:{subtype:'success',request_id:m.request_id,response:s==='remote_control'?{session_url:'https://claude.ai/code/prueba'}:{}}})}",
+    "if(m.type==='user'){o({type:'user',uuid:m.uuid,isReplay:true,message:m.message});say('respuesta al IDE. ');",
+    "o({type:'user',uuid:'del-celular',message:{role:'user',content:'hola desde el celular'}});say('respuesta al celular')}}});",
+  ].join(''));
+  const out = screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_ASK: '/remote-control', CLI_CLAUDE_KEYS_AFTER: 'hola desde el ide\\r' }).join('\n');
+  const got = fs.readFileSync(log, 'utf8');
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert(!got.includes('--fork-session') && got.includes('--replay-user-messages'), 'no debe crear una copia');
+  assert(got.includes('hola desde el ide'), 'el mensaje del IDE no entró por la sesión remota');
+  assert(['claude.ai/code/prueba', 'hola desde el ide', 'respuesta al IDE', 'hola desde el celular', 'respuesta al celular'].every(s => out.includes(s)), 'falta algo en el chat');
+  assert(out.split('hola desde el ide').length === 2, 'el eco duplicó tu mensaje');
+});
 test('con idioma inglés muestra el tutorial en inglés', () => {
   writeCfg({ lang: 'en', tutorialDone: false });
   const all = screen({ CLI_CLAUDE_FOCUS: '' }).join('\n');

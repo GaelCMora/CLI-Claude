@@ -280,7 +280,7 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 |---|---|
 | `/resume` | **Seguir una conversación anterior** de cualquier proyecto: carga el historial y abre su carpeta. |
 | `/rewind` | **Regresar en el tiempo:** eliges un mensaje anterior y se deshacen los cambios que Claude hizo a tus archivos desde ahí. La conversación también regresa a ese punto. |
-| `/remote-control` | **Seguir desde el celular o la web, sin salir del IDE:** la sesión remota corre en segundo plano y el chat te da el link. Ábrelo en la app de Claude o en [claude.ai/code](https://claude.ai/code). Arriba verás **● remoto**. Sigue encendido aunque cierres el IDE; `/remote-off` lo apaga. |
+| `/remote-control` | **La misma conversación en la app de Claude:** lo que escribes en el IDE se ve en el celular y al revés. El chat te da el link; ábrelo en la app de Claude o en [claude.ai/code](https://claude.ai/code). Deja CLI Claude abierto mientras lo usas; `/remote-off` lo apaga. |
 | `/skills` | **Tus skills:** las tuyas, las del proyecto y las de plugins, agrupadas y con buscador. También aparecen marcadas con ★ al escribir `/`. |
 | `/orquestar` | **Orquestador:** Haiku busca, Opus planea y Sonnet ejecuta. Lo chico va directo, sin gastar de más. |
 | `/modelo` | **Selector de modelo:** Opus, Sonnet o Haiku, con las flechas. El modelo activo se ve arriba del chat. |
@@ -393,12 +393,6 @@ Claude solo trabaja dentro de la carpeta donde abriste `cli-claude`. Ábrelo des
 <summary><b>"Sin permiso para: Bash / PowerShell"</b></summary>
 
 En el modo **Manual** Claude no ejecuta comandos. Cambia a **Auto** o **Todo** con ⇧Tab.
-</details>
-
-<details>
-<summary><b>/remote-control dice que la carpeta no es de confianza</b></summary>
-
-El control remoto en segundo plano solo funciona en carpetas que ya aceptaste en Claude Code. Escribe `/claude`, acepta "Trust this folder", sal con `/exit` y vuelve a usar `/remote-control`.
 </details>
 
 <details>
