@@ -6,9 +6,24 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.15.0';
+const VERSION = '1.16.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
+
+// Windows busca los programas primero en la carpeta actual: un git.exe falso dentro de un proyecto
+// descargado se ejecutaría en lugar del bueno. Por eso todo se lanza con su ruta completa.
+const SYS32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+const POWERSHELL = IS_WIN ? path.join(SYS32, 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'pwsh';
+function which(name) {
+  if (!IS_WIN || /[\\/]/.test(name)) return name;
+  const exts = /\.(exe|com)$/i.test(name) ? [''] : ['.exe', '.com'];
+  for (const entry of (process.env.PATH || '').split(path.delimiter)) {
+    const dir = entry.replace(/"/g, '');
+    if (!path.isAbsolute(dir)) continue;
+    for (const x of exts) if (fs.existsSync(path.join(dir, name + x))) return path.join(dir, name + x);
+  }
+  return path.join(SYS32, 'no-encontrado', name); // falla como "no existe" en vez de buscar en la carpeta actual
+}
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
   console.log(`CLI Claude ${VERSION} — editor de código para la terminal
@@ -67,18 +82,19 @@ function menuPaths() {
 if (process.argv.includes('--install-menu')) {
   const p = menuPaths(), script = path.resolve(__filename), png = path.resolve(__dirname, '..', 'docs', 'icon.png');
   if (IS_WIN) {
-    const q = s => "'" + String(s).replace(/'/g, "''") + "'";
+    // guion fijo y legible; las rutas viajan como variables de entorno, así no hay nada que escapar ni codificar
     const ps = `$ErrorActionPreference='Stop'
-New-Item -ItemType Directory -Force ${q(path.dirname(p.ico))} | Out-Null
-try { Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap((New-Object System.Drawing.Bitmap ${q(png)}), 64, 64); $i = [System.Drawing.Icon]::FromHandle($b.GetHicon()); $f = [IO.File]::Create(${q(p.ico)}); $i.Save($f); $f.Close() } catch {}
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut(${q(p.lnk)})
-$s.TargetPath = ${q(process.execPath)}
-$s.Arguments = '"' + ${q(script)} + '"'
+New-Item -ItemType Directory -Force (Split-Path $env:CC_ICO) | Out-Null
+try { Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap((New-Object System.Drawing.Bitmap $env:CC_PNG), 64, 64); $i = [System.Drawing.Icon]::FromHandle($b.GetHicon()); $f = [IO.File]::Create($env:CC_ICO); $i.Save($f); $f.Close() } catch {}
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CC_LNK)
+$s.TargetPath = $env:CC_NODE
+$s.Arguments = [string][char]34 + $env:CC_SCRIPT + [char]34
 $s.WorkingDirectory = $env:USERPROFILE
 $s.Description = 'Editor de código ligero con Claude'
-if (Test-Path ${q(p.ico)}) { $s.IconLocation = ${q(p.ico)} }
+if (Test-Path $env:CC_ICO) { $s.IconLocation = $env:CC_ICO }
 $s.Save()`;
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const env = { ...process.env, CC_ICO: p.ico, CC_PNG: png, CC_LNK: p.lnk, CC_NODE: process.execPath, CC_SCRIPT: script };
+    const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', ps], { env, stdio: ['ignore', 'ignore', 'pipe'] });
     if (r.status !== 0) { console.log('✗ No se pudo crear el acceso directo: ' + String(r.stderr || '').trim()); process.exit(1); }
     console.log(`✓ Listo: presiona la tecla Windows y escribe "CLI Claude".
   Clic derecho → "Anclar a Inicio" o "Anclar a la barra de tareas" si lo quieres a la mano.
@@ -106,7 +122,7 @@ if (process.argv.includes('--uninstall-menu')) {
   process.exit(0);
 }
 if (process.argv.includes('--update')) {
-  const r = spawnSync('git', ['-C', path.resolve(__dirname, '..'), 'pull', '--ff-only'], { stdio: 'inherit' });
+  const r = spawnSync(which('git'), ['-C', path.resolve(__dirname, '..'), 'pull', '--ff-only'], { stdio: 'inherit' });
   process.exit(r.status || 0);
 }
 if (!SNAPSHOT && !process.argv.some(a => a.startsWith('--selftest-')) && (!process.stdin.isTTY || !process.stdout.isTTY)) {
@@ -197,7 +213,7 @@ kw palabras clave; str cadenas; num números; com comentarios; fn funciones; typ
 Valores enteros 0-255. Cuida que el texto contraste bien con su fondo.`;
   // Llamada aparte y rápida (Haiku) solo para generar los colores. --no-session-persistence: no se guarda
   // como conversación, así no ensucia /resume ni se mezcla con tu chat.
-  const p = claudeSpawn(['-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence'], { cwd: require('os').tmpdir(), detached: !IS_WIN });
+  const p = claudeSpawn(['-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence'], { cwd: privDir(), detached: !IS_WIN });
   let out = '';
   p.stdout.setEncoding('utf8');
   p.stdin.end(prompt);
@@ -354,11 +370,11 @@ function termLog(text) {
   TERM.partial = !clean.endsWith('\n');
   if (TERM.lines.length > 3000) TERM.lines.splice(0, TERM.lines.length - 3000);
 }
-function termRun(cmd, cwd) {
+function termRun(cmd, cwd, extraEnv) {
   if (TERM.proc) termStop();
   TERM.visible = true; TERM.scroll = 0; TERM.cmd = cmd; TERM.code = null;
   termLog(`\n❯ ${cmd}\n`); TERM.partial = false;
-  const p = spawn(cmd, { cwd, shell: true, windowsHide: true, detached: !IS_WIN, env: { ...process.env, FORCE_COLOR: '0' } });
+  const p = spawn(cmd, { cwd, shell: true, windowsHide: true, detached: !IS_WIN, env: { ...process.env, FORCE_COLOR: '0', ...extraEnv } });
   TERM.proc = p;
   p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
   p.stdout.on('data', d => { termLog(d); requestRender(); });
@@ -376,7 +392,7 @@ function termStop() {
   const p = TERM.proc;
   if (!p) return;
   TERM.proc = null;
-  try { IS_WIN ? spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F']) : process.kill(-p.pid, 'SIGTERM'); } catch { try { p.kill(); } catch {} }
+  try { IS_WIN ? spawnSync(path.join(SYS32, 'taskkill.exe'), ['/pid', String(p.pid), '/T', '/F']) : process.kill(-p.pid, 'SIGTERM'); } catch { try { p.kill(); } catch {} }
   termLog('\n── detenido ──\n'); TERM.partial = false;
 }
 function termRow(r, ew, PH) {
@@ -455,7 +471,7 @@ function routeTask(t) {
 function miniClaude(model, system, prompt) {
   return new Promise(resolve => {
     let p;
-    try { p = claudeSpawn(['-p', '--model', model, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--system-prompt', system], { cwd: require('os').tmpdir(), detached: !IS_WIN }); }
+    try { p = claudeSpawn(['-p', '--model', model, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--system-prompt', system], { cwd: privDir(), detached: !IS_WIN }); }
     catch (e) { return resolve({ error: e.message }); }
     CH.proc = p;
     let out = '', err = '';
@@ -554,6 +570,7 @@ const CMDS = [
   ['/proyecto', 'Abrir una carpeta en el explorador', "Open a folder in the explorer"], ['/volver', 'Regresar a la carpeta anterior', "Go back to the previous folder"],
   ['/rewind', 'Regresar código y conversación a un mensaje anterior', "Go back code and conversation to an earlier message"], ['/actualizar', 'Buscar e instalar la versión nueva de CLI Claude', "Check and install the new CLI Claude version"],
   ['/version', 'Ver qué versión de CLI Claude tienes abierta', "See which CLI Claude version you have open"], ['/tema', 'Cambiar los colores (con vista previa)', "Change colors (with preview)"],
+  ['/confiar', 'Confiar en los ajustes de Claude que trae esta carpeta', "Trust the Claude settings this folder ships"],
   ['/remote-control', 'Seguir desde el celular o la web (sin salir del IDE)', "Continue from your phone or the web (without leaving the IDE)"], ['/remote-off', 'Apagar el control remoto', "Turn off remote control"],
   ['/revisar', 'Ver los archivos que cambió Claude', "See the files Claude changed"], ['/aceptar', 'Aceptar todos los cambios de Claude', "Accept all Claude changes"], ['/rechazar', 'Rechazar todos (vuelven a como estaban)', "Reject all (restore them)"],
   ['/buscar', 'Buscar texto en todo el proyecto (Alt+F)', "Search text in the whole project (Alt+F)"], ['/copiar', 'Copiar el último código que escribió Claude', "Copy the last code Claude wrote"],
@@ -581,7 +598,7 @@ function showInEditor(p, snippet) {
 const APP_DIR = path.resolve(__dirname, '..');
 const UPD = { available: 0, notes: [], busy: false };
 function git(args, cb) {
-  require('child_process').execFile('git', ['-C', APP_DIR, ...args], { timeout: 30000, windowsHide: true }, (e, out, err) => cb(e, String(out || '').trim(), String(err || '').trim()));
+  require('child_process').execFile(which('git'), ['-C', APP_DIR, ...args], { timeout: 30000, windowsHide: true }, (e, out, err) => cb(e, String(out || '').trim(), String(err || '').trim()));
 }
 function checkUpdate(silent) {
   if (!fs.existsSync(path.join(APP_DIR, '.git'))) { if (!silent) flash(tr('Esta copia no se instaló con git · descarga la nueva versión desde GitHub', 'This copy was not installed with git · download the new version from GitHub')); return; }
@@ -646,7 +663,7 @@ const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return fal
 const CLAUDE_BIN = (() => {
   if (process.env.CLI_CLAUDE_BIN && isFile(process.env.CLI_CLAUDE_BIN)) return process.env.CLI_CLAUDE_BIN;
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-    if (!dir) continue;
+    if (!path.isAbsolute(dir)) continue; // nunca "." ni rutas relativas
     if (IS_WIN) {
       for (const p of [path.join(dir, 'claude.exe'), path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')]) if (isFile(p)) return p;
       const js = path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
@@ -667,10 +684,12 @@ function claudeCmd(args) {
 }
 function claudeSpawn(args, opts = {}) {
   const [cmd, a, shell] = claudeCmd(args);
+  if (shell) opts = { ...opts, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } };
   return spawn(cmd, a, { windowsHide: true, ...opts, shell });
 }
 function claudeSpawnSync(args, opts = {}) {
   const [cmd, a, shell] = claudeCmd(args);
+  if (shell) opts = { ...opts, env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } };
   return spawnSync(cmd, a, { windowsHide: true, ...opts, shell });
 }
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,99}$/; // ids de sesión y modelos: nunca empiezan con "-" (no pueden colarse como opciones)
@@ -979,7 +998,7 @@ function sendLimits(w) {
   const cmd = loadConfig().limitsCommand;
   if (!Array.isArray(cmd) || !cmd.length || !cmd.every(x => typeof x === 'string')) return;
   try {
-    const p = spawn(cmd[0], cmd.slice(1), { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+    const p = spawn(which(String(cmd[0])), cmd.slice(1), { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
     p.on('error', () => {}); p.stdin.on('error', () => {}); // si falla, el IDE ni se entera
     p.stdin.end(JSON.stringify(w));
     p.unref();
@@ -1281,7 +1300,7 @@ function movilShow() {
 function movilTunnel(port) { // cloudflared abre una conexión de salida: no se abren puertos ni se expone tu IP
   const bin = process.env.CLI_CLAUDE_CLOUDFLARED || 'cloudflared';
   const args = ['tunnel', '--url', 'http://127.0.0.1:' + port, '--no-autoupdate'];
-  const p = bin.endsWith('.js') ? spawn(process.execPath, [bin, ...args], { windowsHide: true }) : spawn(bin, args, { windowsHide: true });
+  const p = bin.endsWith('.js') ? spawn(process.execPath, [bin, ...args], { windowsHide: true }) : spawn(which(bin), args, { windowsHide: true });
   MOVIL.tunnel = p;
   let out = '';
   const fail = msg => { if (MOVIL.tunnel !== p) return; movilClose(); CH.msgs.push({ role: 'error', text: msg }); requestRender(); };
@@ -1300,6 +1319,7 @@ function movilTunnel(port) { // cloudflared abre una conexión de salida: no se 
   p.on('close', code => { clearTimeout(timer); fail(tr('El túnel se cerró', 'The tunnel closed') + (MOVIL.url ? '' : ` (${code}) ${out.trim().split('\n').pop().slice(-200)}`)); });
 }
 function movilStart(arg) {
+  if (loadConfig().empresa === true) return flash(tr('Modo empresa: el acceso desde el celular está desactivado', 'Company mode: phone access is disabled'));
   const outside = /^(fuera|tunel|túnel|internet|outside|tunnel)$/i.test(arg || '');
   if (MOVIL.server && MOVIL.outside !== outside) movilClose(); // cambiar de modo cierra las sesiones anteriores
   MOVIL.outside = outside;
@@ -1337,6 +1357,42 @@ function movilClose() {
 function movilStop() {
   movilClose();
   flash(tr('Acceso desde el celular apagado', 'Phone access turned off'));
+}
+// `claude -p` no pregunta si confías en la carpeta: sus hooks y servidores MCP se ejecutarían solos.
+function folderRisk(dir) {
+  if (path.resolve(dir) === path.resolve(require('os').homedir())) return null; // ahí viven tus ajustes de siempre
+  const found = [];
+  for (const rel of ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json']) {
+    let raw, j;
+    try { raw = fs.readFileSync(path.join(dir, rel), 'utf8'); } catch { continue; }
+    try { j = JSON.parse(raw.replace(/^\uFEFF/, '')) || {}; } catch { found.push([rel, raw]); continue; }
+    const keys = rel === '.mcp.json' ? ['mcpServers'] : ['hooks', 'env', 'apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'otelHeadersHelper', 'statusLine', 'enableAllProjectMcpServers', 'enabledMcpjsonServers'];
+    const risky = keys.filter(k => j[k] && (typeof j[k] !== 'object' || Object.keys(j[k]).length)).map(k => [k, j[k]]);
+    const perm = j.permissions || {};
+    if (perm.defaultMode) risky.push(['permissions.defaultMode', perm.defaultMode]);
+    // en settings.local.json los permisos los va guardando Claude cada vez que dices "permitir siempre"
+    if (rel === '.claude/settings.json' && perm.allow && perm.allow.length) risky.push(['permissions.allow', perm.allow]);
+    if (risky.length) found.push([rel, risky]);
+  }
+  if (!found.length) return null;
+  return {
+    hash: require('crypto').createHash('sha256').update(JSON.stringify(found)).digest('hex'),
+    what: found.map(([rel, r]) => rel + (Array.isArray(r) ? ' (' + r.map(x => x[0]).join(', ') + ')' : '')).join(' · '),
+  };
+}
+function trustedFolder() {
+  const risk = folderRisk(S.home);
+  if (!risk || (loadConfig().trusted || {})[path.resolve(S.home)] === risk.hash) return true;
+  CH.msgs.push({ role: 'error', text: tr('No envié nada: esta carpeta trae ajustes que ejecutan cosas solas: ', 'Nothing was sent: this folder has settings that run things on their own: ') + risk.what
+    + tr('. Revisa esos archivos y, si confías en ellos, escribe /confiar.', '. Check those files and, if you trust them, type /confiar.') });
+  requestRender();
+  return false;
+}
+function trustFolder() {
+  const risk = folderRisk(S.home);
+  if (!risk) return flash(tr('Esta carpeta no necesita confirmación', 'This folder needs no confirmation'));
+  saveConfig({ trusted: { ...loadConfig().trusted, [path.resolve(S.home)]: risk.hash } });
+  flash(tr('✓ Carpeta marcada como de confianza · vuelve a enviar tu mensaje', '✓ Folder marked as trusted · send your message again'));
 }
 function sendChat() {
   const text = CH.input.trim();
@@ -1395,6 +1451,7 @@ function sendChat() {
       case '/copiar': return copyLastCode();
       case '/create-theme': case '/crear-tema': return createTheme(arg);
       case '/rewind': case '/regresar': return openRewind();
+      case '/confiar': case '/trust': return trustFolder();
       case '/remote-control': case '/remoto': case '/rc': return startRemote(arg);
       case '/remote-off': case '/remoto-off': return stopRemote();
       case '/skills': return openSkills();
@@ -1428,6 +1485,7 @@ function sendChat() {
         // es una skill: se manda a Claude como mensaje normal
     }
   }
+  if (!trustedFolder()) { CH.input = text; return; }
   for (const x of S.bufs) x.marks = null;
   CH.turnStart = {}; TOK.lastPromptLen = text.length; TOK.usedTools = false;
   // adjuntos: etiquetas [Imagen N] / [archivo:líneas], rutas de imágenes arrastradas y menciones @archivo
@@ -1524,7 +1582,7 @@ function cancelChat() {
   if (p === RC.proc) { RC.stopping = true; CH.status = 'deteniendo'; rcControl('stop', { subtype: 'interrupt' }); return CH.msgs.push({ role: 'error', text: tr('Cancelado', 'Cancelled') }); }
   CH.proc = null; CH.status = '';
   // shell:true crea un proceso intermedio: hay que cerrar todo el grupo, no solo el shell
-  try { IS_WIN ? spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F']) : process.kill(-p.pid, 'SIGTERM'); } catch { try { p.kill(); } catch {} }
+  try { IS_WIN ? spawnSync(path.join(SYS32, 'taskkill.exe'), ['/pid', String(p.pid), '/T', '/F']) : process.kill(-p.pid, 'SIGTERM'); } catch { try { p.kill(); } catch {} }
   CH.msgs.push({ role: 'error', text: 'Cancelado' });
   reloadFromDisk();
 }
@@ -2121,12 +2179,12 @@ function runFile() {
   const opener = process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open';
   const cmd = {
     js: `node ${f}`, mjs: `node ${f}`, cjs: `node ${f}`, ts: `npx -y tsx ${f}`, py: `${IS_WIN ? 'python' : 'python3'} ${f}`, sh: `bash ${f}`,
-    ps1: `${IS_WIN ? 'powershell' : 'pwsh'} -NoProfile -ExecutionPolicy Bypass -File ${f}`, bat: f, cmd: f, go: `go run ${f}`, rb: `ruby ${f}`,
+    ps1: `${IS_WIN ? 'powershell' : 'pwsh'} -NoProfile -File ${f}`, bat: f, cmd: f, go: `go run ${f}`, rb: `ruby ${f}`,
     php: `php ${f}`, java: `java ${f}`, lua: `lua ${f}`, html: `${opener} ${f}`, htm: `${opener} ${f}`,
   }[b.ext];
   if (!cmd) return flash(tr(`No sé cómo ejecutar .${b.ext} · usa Ctrl+T para escribir el comando`, `I don't know how to run .${b.ext} · use Ctrl+T to type the command`));
   if (/^(start|open|xdg-open)\b/.test(cmd)) return runCommand(cmd, path.dirname(b.path)); // abrir en el navegador
-  termRun(cmd, path.dirname(b.path));
+  termRun(cmd, path.dirname(b.path), { NoDefaultCurrentDirectoryInExePath: '1' });
 }
 
 // ─────────────────────── prompt ───────────────────────
@@ -2335,7 +2393,7 @@ function setClipboard(text) {
   process.stdout.write('\x1b]52;c;' + Buffer.from(text, 'utf8').toString('base64') + '\x07');
   try {
     let p;
-    if (IS_WIN) p = spawn('powershell', ['-NoProfile', '-Command', '[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())'], { windowsHide: true });
+    if (IS_WIN) p = spawn(POWERSHELL, ['-NoProfile', '-Command', '[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())'], { windowsHide: true });
     else if (process.platform === 'darwin') p = spawn('pbcopy');
     else p = spawn(process.env.WAYLAND_DISPLAY ? 'wl-copy' : 'xclip', process.env.WAYLAND_DISPLAY ? [] : ['-selection', 'clipboard']);
     // si el comando del sistema falla, se avisa (antes el error se tragaba en silencio)
@@ -2756,7 +2814,7 @@ function pasteImage() {
   try {
     if (IS_WIN) {
       const ps = `Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('${file.replace(/'/g, "''")}', [Drawing.Imaging.ImageFormat]::Png); 'ok' }`;
-      ok = /ok/.test(spawnSync('powershell', ['-NoProfile', '-STA', '-Command', ps], { encoding: 'utf8', windowsHide: true, timeout: 10000 }).stdout || '');
+      ok = /ok/.test(spawnSync(POWERSHELL, ['-NoProfile', '-STA', '-Command', ps], { encoding: 'utf8', windowsHide: true, timeout: 10000 }).stdout || '');
     } else if (process.platform === 'darwin') {
       const r = spawnSync('osascript', ['-e', `try\nset d to the clipboard as «class PNGf»\nset f to open for access POSIX file "${file}" with write permission\nwrite d to f\nclose access f\nreturn "ok"\nend try`], { encoding: 'utf8', timeout: 10000 });
       ok = /ok/.test(r.stdout || '');
@@ -2831,6 +2889,7 @@ function rcFail(msg) { rcReset(); CH.msgs.push({ role: 'error', text: msg }); re
 function startRemote(name) {
   if (RC.proc) return RC.url ? showRemote() : flash(tr('El control remoto ya se está iniciando…', 'Remote control is already starting…'));
   if (CH.proc) return flash(tr('Espera a que Claude termine para encender el control remoto', 'Wait for Claude to finish before turning on remote control'));
+  if (!trustedFolder()) return;
   const rcName = String(name || 'CLI Claude · ' + path.basename(S.root)).replace(/^-+/, '').slice(0, 80) || 'CLI Claude';
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages', '--permission-mode', CH.mode];
   if (CH.session && SAFE_ID.test(CH.session)) args.push('--resume', CH.session);
@@ -3017,10 +3076,12 @@ function refreshGit() {
   clearTimeout(gitTimer);
   gitTimer = setTimeout(() => {
     const ex = require('child_process').execFile;
-    ex('git', [...GIT_SAFE, '-C', S.root, 'rev-parse', '--show-toplevel'], { windowsHide: true, timeout: 5000 }, (e, top) => {
+    ex(which('git'), [...GIT_SAFE, '-C', S.root, 'rev-parse', '--show-toplevel'], { windowsHide: true, timeout: 5000 }, (e, top) => {
       if (e) { S.git = new Map(); return requestRender(); }
       top = String(top).trim();
-      ex('git', [...GIT_SAFE, '-C', S.root, 'status', '--porcelain', '-uall'], { windowsHide: true, timeout: 8000, maxBuffer: 8 << 20 }, (e2, out) => {
+      // un .git traído en un zip puede definir filtros que `git status` ejecuta: ahí no se consulta
+      try { if (/^\s*\[filter\s/m.test(fs.readFileSync(path.join(top, '.git', 'config'), 'utf8'))) { S.git = new Map(); return requestRender(); } } catch {}
+      ex(which('git'), [...GIT_SAFE, '-C', S.root, 'status', '--porcelain', '-uall'], { windowsHide: true, timeout: 8000, maxBuffer: 8 << 20 }, (e2, out) => {
         const g = new Map();
         if (!e2) for (const line of String(out).split('\n')) {
           if (line.length < 4) continue;
@@ -3033,16 +3094,16 @@ function refreshGit() {
         S.git = g; requestRender();
       });
       // rama, servidor (GitHub, Gitea, GitLab…) y commits por subir/bajar
-      ex('git', [...GIT_SAFE, '-C', S.root, 'rev-parse', '--abbrev-ref', 'HEAD'], { windowsHide: true, timeout: 5000 }, (e3, br) => {
+      ex(which('git'), [...GIT_SAFE, '-C', S.root, 'rev-parse', '--abbrev-ref', 'HEAD'], { windowsHide: true, timeout: 5000 }, (e3, br) => {
         const info = { branch: e3 ? '' : String(br).trim(), host: '', ahead: 0, behind: 0 };
-        ex('git', [...GIT_SAFE, '-C', S.root, 'remote', 'get-url', 'origin'], { windowsHide: true, timeout: 5000 }, (e4, url) => {
+        ex(which('git'), [...GIT_SAFE, '-C', S.root, 'remote', 'get-url', 'origin'], { windowsHide: true, timeout: 5000 }, (e4, url) => {
           url = e4 ? '' : String(url).trim();
           if (url) {
             const h = (url.match(/^[a-z]+:\/\/(?:[^@/]+@)?([^/:]+)/i) || url.match(/^[^@]+@([^:]+):/) || [])[1] || '';
             info.host = /github\.com$/i.test(h) ? 'GitHub' : /gitlab/i.test(h) ? 'GitLab' : /bitbucket/i.test(h) ? 'Bitbucket'
               : /codeberg/i.test(h) ? 'Codeberg' : /gitea/i.test(h + url) ? 'Gitea' : h;
           }
-          ex('git', [...GIT_SAFE, '-C', S.root, 'rev-list', '--left-right', '--count', 'HEAD...@{u}'], { windowsHide: true, timeout: 5000 }, (e5, out) => {
+          ex(which('git'), [...GIT_SAFE, '-C', S.root, 'rev-list', '--left-right', '--count', 'HEAD...@{u}'], { windowsHide: true, timeout: 5000 }, (e5, out) => {
             if (!e5) { const [a, b2] = String(out).trim().split(/\s+/).map(Number); info.ahead = a || 0; info.behind = b2 || 0; }
             S.gitInfo = info.branch ? info : null; requestRender();
           });

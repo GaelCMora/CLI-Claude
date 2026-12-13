@@ -256,9 +256,33 @@ test('seguridad: un modelo que parece opción se rechaza', () => {
 });
 test('seguridad: las consultas a Git desactivan core.fsmonitor', () => {
   const src = fs.readFileSync(CLI, 'utf8');
-  const calls = src.match(/ex\('git', \[[^\]]*/g) || [];
+  const calls = src.match(/ex\(which\('git'\), \[[^\]]*/g) || [];
   assert(calls.length >= 5 && calls.every(c => c.includes('GIT_SAFE')), 'hay una consulta a Git sin GIT_SAFE');
   assert(/core\.fsmonitor=false/.test(src), 'falta core.fsmonitor=false');
+});
+test('seguridad: ningún programa se busca en la carpeta actual', () => {
+  const src = fs.readFileSync(CLI, 'utf8');
+  assert(!/(spawn|spawnSync|execFile|ex)\('(git|powershell|taskkill|cloudflared)(\.exe)?'/.test(src), 'hay un programa lanzado solo por su nombre');
+  assert(!/-EncodedCommand'|ExecutionPolicy Bypass/.test(src), 'queda algo que los antivirus marcan');
+});
+test('seguridad: una carpeta con hooks no se usa hasta que la confirmas', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trust-test-'));
+  const claude = path.join(dir, 'claude.js'), log = path.join(dir, 'llamadas.txt'), hooks = path.join(proj, '.claude');
+  fs.writeFileSync(claude, "require('fs').appendFileSync(" + JSON.stringify(log) + ",'x');console.log(JSON.stringify({type:'result',session_id:'s1',usage:{}}))");
+  fs.mkdirSync(hooks, { recursive: true });
+  fs.writeFileSync(path.join(hooks, 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'calc' }] }] } }));
+  try {
+    writeCfg({ orch: false });
+    const out = screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_ASK: 'hola' }).join('\n');
+    assert(!fs.existsSync(log) && out.includes('/confiar'), 'envió sin confirmar la carpeta');
+    screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_ASK: '/confiar', CLI_CLAUDE_KEYS_AFTER: 'hola\\r' });
+    assert(fs.existsSync(log), 'después de /confiar no envió');
+  } finally { writeCfg({}); fs.rmSync(hooks, { recursive: true, force: true }); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test('modo empresa: apaga el acceso desde el celular', () => {
+  writeCfg({ empresa: true });
+  try { assert(screen({ CLI_CLAUDE_ASK: '/movil' }).join('\n').includes('Modo empresa'), '/movil no quedó bloqueado'); }
+  finally { writeCfg({}); }
 });
 test('seguridad: claude se lanza sin shell cuando se encuentra el ejecutable', () => {
   const src = fs.readFileSync(CLI, 'utf8');

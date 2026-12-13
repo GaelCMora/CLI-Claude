@@ -372,6 +372,8 @@ JavaScript · TypeScript · Python · JSON · HTML/XML · CSS/SCSS · Markdown �
 - **Sin cuentas ni claves:** el proyecto no guarda ninguna, ni envía datos a ningún servidor propio.
 - **Tu propia sesión:** el chat usa el comando `claude` de tu equipo con la sesión que iniciaste tú. Cada persona usa su cuenta.
 - **Tus conversaciones se quedan en tu equipo:** las guarda Claude Code, como siempre, y `/resume` las lee de ahí.
+- **Carpetas de confianza:** si un proyecto trae ajustes que ejecutan cosas solas, te avisa y espera a que escribas `/confiar`.
+- **Equipos de empresa:** la [guía para TI](docs/para-ti.md) explica qué ejecuta, qué escribe y a dónde se conecta, y cómo activar el modo empresa.
 
 ---
 

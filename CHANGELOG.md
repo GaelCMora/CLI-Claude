@@ -1,5 +1,13 @@
 # Cambios
 
+## 1.16.0
+
+- Seguridad: en Windows los programas se lanzan con su ruta completa; un `git.exe` o `powershell.exe` falso dentro de un proyecto ya no se ejecuta.
+- Seguridad: las carpetas con hooks, servidores MCP o permisos propios piden `/confiar` antes de usar Claude.
+- Seguridad: no se consulta `git status` si el `.git/config` del proyecto define filtros.
+- Antivirus: el acceso directo ya no usa comandos codificados y `Ctrl+R` respeta la política de PowerShell del equipo.
+- Modo empresa (`"empresa": true`) que apaga `/movil`, y guía para TI en `docs/para-ti.md`.
+
 ## 1.15.0
 - **`/remote-control` ahora es la misma conversación:** lo que escribes en el IDE se ve en la app de Claude y al revés, sin crear copias ni salir del IDE. Necesita que CLI Claude siga abierto.
 
