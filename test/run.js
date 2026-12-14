@@ -279,6 +279,16 @@ test('seguridad: una carpeta con hooks no se usa hasta que la confirmas', () => 
     assert(fs.existsSync(log), 'después de /confiar no envió');
   } finally { writeCfg({}); fs.rmSync(hooks, { recursive: true, force: true }); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+test('/cuenta: inicia sesión con claude auth y muestra la cuenta', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuenta-test-'));
+  const claude = path.join(dir, 'claude.js'), log = path.join(dir, 'llamadas.txt');
+  fs.writeFileSync(claude, "const a=process.argv.slice(2);require('fs').appendFileSync(" + JSON.stringify(log) + ",a.join(' ')+'\\n');if(a[1]==='status')console.log(JSON.stringify({loggedIn:true,email:'prueba@ejemplo.com',subscriptionType:'max'}))");
+  try {
+    const out = screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_ASK: '/cuenta api' }).join('\n');
+    assert(fs.readFileSync(log, 'utf8').includes('auth login --console'), 'no llamó al inicio de sesión de la API');
+    assert(out.includes('prueba@ejemplo.com'), 'no mostró la cuenta');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 test('modo empresa: apaga el acceso desde el celular', () => {
   writeCfg({ empresa: true });
   try { assert(screen({ CLI_CLAUDE_ASK: '/movil' }).join('\n').includes('Modo empresa'), '/movil no quedó bloqueado'); }

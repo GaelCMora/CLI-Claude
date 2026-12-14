@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.16.0';
+const VERSION = '1.17.0';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -578,7 +578,7 @@ const CMDS = [
   ['/skills', 'Ver y usar tus skills', "See and use your skills"], ['/consejos', 'Tokens gastados y cómo gastar menos', "Tokens spent and how to spend less"], ['/rendimiento', 'RAM y CPU que usa CLI Claude', "RAM and CPU used by CLI Claude"], ['/claude', 'Abrir Claude Code completo aquí', "Open full Claude Code here"],
   ['/resume', 'Seguir una conversación o proyecto anterior', "Continue a previous conversation or project"], ['/compact', 'Resumir la conversación', "Summarize the conversation"], ['/init', 'Crear CLAUDE.md del proyecto', "Create the project CLAUDE.md"],
   ['/review', 'Revisar cambios', "Review changes"], ['/mcp', 'Conectores MCP', "MCP connectors"], ['/agents', 'Agentes', "Agents"], ['/hooks', 'Hooks', "Hooks"], ['/memory', 'Memoria', "Memory"],
-  ['/config', 'Configuración', "Settings"], ['/status', 'Estado de la cuenta', "Account status"], ['/usage', 'Uso y límites', "Usage and limits"], ['/login', 'Iniciar sesión', "Sign in"], ['/doctor', 'Diagnóstico', "Diagnostics"],
+  ['/config', 'Configuración', "Settings"], ['/status', 'Estado de la cuenta', "Account status"], ['/usage', 'Uso y límites', "Usage and limits"], ['/cuenta', 'Cambiar de cuenta: Claude, API, SSO u otra plataforma', "Switch account: Claude, API, SSO or another platform"], ['/doctor', 'Diagnóstico', "Diagnostics"],
 ];
 function showInEditor(p, snippet) {
   if (!fs.existsSync(p)) return;
@@ -978,6 +978,49 @@ function openFullClaude(text, extra = [], banner) {
   enterScreen();
   CH.msgs.push({ role: 'tool', text: `Volviste de Claude Code${text ? ' (' + text + ')' : ''}` });
   reloadFromDisk();
+}
+// ─────────────── cuenta: iniciar sesión con `claude auth` (abre tu navegador) ───────────────
+const ACCOUNTS = [
+  ['cuenta', ['auth', 'login', '--claudeai'], 'Cuenta de Claude', 'Tu suscripción Pro, Max o Team · abre el navegador', 'Claude account', 'Your Pro, Max or Team subscription · opens the browser'],
+  ['api', ['auth', 'login', '--console'], 'API (Anthropic Console)', 'Se cobra por uso · abre el navegador', 'API (Anthropic Console)', 'Billed by usage · opens the browser'],
+  ['sso', ['auth', 'login', '--claudeai', '--sso'], 'SSO de empresa', 'Con el inicio de sesión de tu trabajo', 'Company SSO', 'With your work sign-in'],
+  ['otra', null, 'Otra plataforma', 'Bedrock, Vertex o Foundry · pantalla oficial de Claude Code', 'Another platform', 'Bedrock, Vertex or Foundry · official Claude Code screen'],
+  ['estado', 'status', 'Ver cuenta actual', 'Con qué cuenta estás trabajando', 'Current account', 'Which account you are using'],
+  ['salir', ['auth', 'logout'], 'Cerrar sesión', 'Sale de la cuenta en todo Claude Code de este equipo', 'Sign out', 'Signs out of all of Claude Code on this computer'],
+];
+function openAccounts(arg) {
+  if (CH.proc) return flash(tr('Espera a que Claude termine para cambiar de cuenta', 'Wait for Claude to finish before switching accounts'));
+  const direct = ACCOUNTS.find(a => a[0] === String(arg || '').toLowerCase());
+  if (direct) return useAccount(direct);
+  openPicker(tr('Cuenta', 'Account'), ACCOUNTS.map(a => ({ title: tr(a[2], a[4]), sub: tr(a[3], a[5]), a })), x => { S.picker = null; useAccount(x.a); });
+}
+function showAccount() { // priv: tu correo no se manda al celular
+  let info = null;
+  try { info = JSON.parse(claudeSpawnSync(['auth', 'status', '--json'], { cwd: privDir(), encoding: 'utf8', timeout: 15000 }).stdout); } catch {}
+  const text = !info ? tr('No pude leer el estado de la cuenta', 'Could not read the account status')
+    : !info.loggedIn ? tr('No hay ninguna sesión iniciada · escribe /cuenta', 'Not signed in · type /cuenta')
+    : tr('Sesión activa: ', 'Signed in: ') + [info.email, info.orgName, info.subscriptionType, info.authMethod].filter(Boolean).join(' · ')
+      + (process.env.ANTHROPIC_API_KEY ? tr(' · ojo: tienes ANTHROPIC_API_KEY definida y tiene prioridad', ' · note: ANTHROPIC_API_KEY is set and takes priority') : '');
+  CH.msgs.push({ role: 'tip', priv: true, text });
+  requestRender();
+}
+function useAccount([id, args]) {
+  if (args === 'status') return showAccount();
+  rcReset(); // el control remoto pertenece a la cuenta anterior
+  LIM.five = LIM.week = null;
+  if (!args) return openFullClaude('/login');
+  leaveScreen();
+  try { process.stdin.setRawMode(false); } catch {}
+  process.stdout.write(`${fg(C.accent)}${B}◆ ${tr('Se abrirá tu navegador · si no abre, copia el enlace de abajo · Ctrl+C cancela', 'Your browser will open · if it does not, copy the link below · Ctrl+C cancels')}${R}\n\n`);
+  const stay = () => {}; // Ctrl+C cancela el inicio de sesión, no cierra CLI Claude
+  process.on('SIGINT', stay);
+  let ok = false;
+  try { ok = claudeSpawnSync(args, { cwd: privDir(), stdio: 'inherit' }).status === 0; } catch {}
+  setTimeout(() => process.removeListener('SIGINT', stay), 500);
+  try { process.stdin.setRawMode(true); } catch {}
+  enterScreen();
+  if (!ok) CH.msgs.push({ role: 'error', text: tr('No se completó · tu sesión anterior no cambió si cancelaste antes de entrar', 'Not completed · your previous session is unchanged if you cancelled before signing in') });
+  showAccount();
 }
 const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 function chatPush(role, text) {
@@ -1458,6 +1501,8 @@ function sendChat() {
       case '/consejos': case '/tokens': return showTips();
       case '/rendimiento': case '/perf': return showPerf();
       case '/claude': return openFullClaude('');
+      case '/cuenta': case '/account': case '/login': return openAccounts(arg);
+      case '/logout': return openAccounts('salir');
       case '/orquestar': case '/orchestrate':
         if (arg) { CH.forceOrch = true; CH.input = arg; return sendChat(); } // forzar el orquestador para esta tarea
         ORCH.on = !ORCH.on; saveConfig({ orch: ORCH.on });

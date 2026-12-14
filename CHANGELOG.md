@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.17.0
+
+- `/cuenta`: inicia sesión con otra cuenta (suscripción, API o SSO) abriendo el navegador, o con Bedrock, Vertex y Foundry; muestra la cuenta actual y cierra sesión.
+
 ## 1.16.0
 
 - Seguridad: en Windows los programas se lanzan con su ruta completa; un `git.exe` o `powershell.exe` falso dentro de un proyecto ya no se ejecuta.

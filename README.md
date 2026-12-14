@@ -284,6 +284,7 @@ Escribe `/` y aparece la lista de comandos. `Tab` completa y `Enter` ejecuta.
 | `/skills` | **Tus skills:** las tuyas, las del proyecto y las de plugins, agrupadas y con buscador. También aparecen marcadas con ★ al escribir `/`. |
 | `/orquestar` | **Orquestador:** Haiku busca, Opus planea y Sonnet ejecuta. Lo chico va directo, sin gastar de más. |
 | `/modelo` | **Selector de modelo:** Opus, Sonnet o Haiku, con las flechas. El modelo activo se ve arriba del chat. |
+| `/cuenta` | **Cambiar de cuenta:** suscripción de Claude, API (Anthropic Console) o SSO, abriendo tu navegador; para Bedrock, Vertex o Foundry abre la pantalla oficial. También muestra la cuenta actual y cierra sesión. El cambio aplica a todo Claude Code en tu equipo. |
 | `/modo` | Manual, Auto, Plan o Todo (también con ⇧Tab). |
 | `/tema` | **11 temas** con vista previa en vivo. `Esc` deja los colores que tenías y tu elección se guarda. |
 | `/create-theme …` | **Describe tu tema y Claude lo crea:** `/create-theme cyberpunk morado con verde neón`. Se guarda y aparece en `/tema` con ★. |
