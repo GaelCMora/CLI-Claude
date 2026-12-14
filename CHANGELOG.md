@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.17.1
+
+- `/cuenta` ya no abre la pantalla completa de Claude Code: muestra el enlace de inicio de sesión en CLI Claude y abre el navegador.
+
 ## 1.17.0
 
 - `/cuenta`: inicia sesión con otra cuenta (suscripción, API o SSO) abriendo el navegador, o con Bedrock, Vertex y Foundry; muestra la cuenta actual y cierra sesión.

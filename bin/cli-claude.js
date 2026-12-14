@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.17.0';
+const VERSION = '1.17.1';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1008,19 +1008,44 @@ function useAccount([id, args]) {
   if (args === 'status') return showAccount();
   rcReset(); // el control remoto pertenece a la cuenta anterior
   LIM.five = LIM.week = null;
-  if (!args) return openFullClaude('/login');
-  leaveScreen();
-  try { process.stdin.setRawMode(false); } catch {}
-  process.stdout.write(`${fg(C.accent)}${B}◆ ${tr('Se abrirá tu navegador · si no abre, copia el enlace de abajo · Ctrl+C cancela', 'Your browser will open · if it does not, copy the link below · Ctrl+C cancels')}${R}\n\n`);
-  const stay = () => {}; // Ctrl+C cancela el inicio de sesión, no cierra CLI Claude
-  process.on('SIGINT', stay);
-  let ok = false;
-  try { ok = claudeSpawnSync(args, { cwd: privDir(), stdio: 'inherit' }).status === 0; } catch {}
-  setTimeout(() => process.removeListener('SIGINT', stay), 500);
-  try { process.stdin.setRawMode(true); } catch {}
-  enterScreen();
-  if (!ok) CH.msgs.push({ role: 'error', text: tr('No se completó · tu sesión anterior no cambió si cancelaste antes de entrar', 'Not completed · your previous session is unchanged if you cancelled before signing in') });
-  showAccount();
+  if (!args) return openFullClaude('/login'); // "otra plataforma": la pantalla oficial, a propósito
+  // Sin pantalla completa: claude corre por debajo, CLI Claude abre el navegador con el enlace y muestra el progreso aquí
+  let shown = false, buf = '';
+  let p;
+  try { p = claudeSpawn(args, { cwd: privDir(), stdio: ['ignore', 'pipe', 'pipe'] }); }
+  catch (e) { return CH.msgs.push({ role: 'error', text: e.message }) && requestRender(); }
+  CH.proc = p; CH.status = tr('esperando el inicio de sesión en el navegador', 'waiting for sign-in in the browser');
+  CH.msgs.push({ role: 'tool', text: tr('Abriendo el navegador para iniciar sesión… (Esc cancela)', 'Opening the browser to sign in… (Esc cancels)') });
+  requestRender();
+  const onOut = d => {
+    if (shown) return;
+    buf = (buf + d).slice(-8000);
+    const m = buf.match(/https:\/\/[^\s"'<>)\]]+/);
+    if (!m) return;
+    shown = true;
+    openUrl(m[0]);
+    CH.msgs.push({ role: 'tip', priv: true, text: tr('Si tu navegador no se abrió, abre este enlace: ', 'If your browser did not open, open this link: ') + m[0] });
+    requestRender();
+  };
+  p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+  p.stdout.on('data', onOut); p.stderr.on('data', onOut);
+  p.on('error', e => { if (CH.proc === p) { CH.proc = null; CH.status = ''; CH.msgs.push({ role: 'error', text: tr('No pude iniciar el inicio de sesión: ', 'Could not start sign-in: ') + e.message }); requestRender(); } });
+  p.on('close', code => {
+    if (CH.proc !== p) return; // cancelado con Esc: ya se avisó
+    CH.proc = null; CH.status = '';
+    if (code === 0) { rcReset(); showAccount(); }
+    else CH.msgs.push({ role: 'error', text: tr('No se completó el inicio de sesión · tu cuenta anterior sigue igual', 'Sign-in was not completed · your previous account is unchanged') });
+    requestRender();
+  });
+}
+// Abre una URL en el navegador predeterminado sin pasar por la terminal ni por un shell
+function openUrl(url) {
+  if (!/^https:\/\/[^\s"'<>]+$/.test(url) || SNAPSHOT) return; // las pruebas no abren navegadores
+  try {
+    const p = IS_WIN ? spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [url], { windowsHide: true, stdio: 'ignore' })
+      : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: 'ignore' });
+    p.on('error', () => {}); p.unref();
+  } catch {}
 }
 const SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 function chatPush(role, text) {

@@ -289,6 +289,16 @@ test('/cuenta: inicia sesión con claude auth y muestra la cuenta', () => {
     assert(out.includes('prueba@ejemplo.com'), 'no mostró la cuenta');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+test('/cuenta: muestra el enlace en el IDE, no la pantalla completa de Claude Code', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuenta-link-'));
+  const claude = path.join(dir, 'claude.js');
+  fs.writeFileSync(claude, "console.log('Abre este enlace:');console.log('https://claude.ai/oauth/authorize?prueba=1');setTimeout(()=>process.exit(0),200)");
+  try {
+    const out = screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_ASK: '/cuenta cuenta' }).join('\n');
+    assert(out.includes('https://claude.ai/oauth/authorize?prueba=1'), 'no mostró el enlace de inicio de sesión');
+    assert(!out.includes('Full Claude Code'), 'abrió la pantalla completa de Claude Code');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 test('modo empresa: apaga el acceso desde el celular', () => {
   writeCfg({ empresa: true });
   try { assert(screen({ CLI_CLAUDE_ASK: '/movil' }).join('\n').includes('Modo empresa'), '/movil no quedó bloqueado'); }
