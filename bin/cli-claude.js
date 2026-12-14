@@ -6,7 +6,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, spawnSync } = require('child_process');
 
-const VERSION = '1.17.1';
+const VERSION = '1.17.2';
 const IS_WIN = process.platform === 'win32';
 const SNAPSHOT =!!process.env.CLI_CLAUDE_SNAPSHOT; // modo prueba: dibuja una vez y sale
 
@@ -1074,10 +1074,14 @@ function sendLimits(w) {
 }
 function onClaudeEvent(e) {
   if (e.session_id) CH.session = e.session_id;
-  if (e.type === 'system' && e.subtype === 'compact_boundary' && e.compact_metadata) { // /compact terminó
-    const m = e.compact_metadata;
+  // /compact o autocompactado: Claude Code avisa con un evento de sistema "compact_boundary" (o similar)
+  if (e.type === 'system' && /compact/i.test(e.subtype || '') && !CH.compactSeen) {
+    const m = e.compact_metadata || {};
     if (m.post_tokens) TOK.ctx = m.post_tokens;
-    CH.msgs.push({ role: 'tip', text: `Conversación resumida: ${fmtK(m.pre_tokens || 0)} → ${fmtK(m.post_tokens || 0)} tokens. Claude conserva lo importante y cada mensaje nuevo gasta menos.` });
+    const auto = m.trigger === 'auto' || m.trigger === 'automatic' || !CH.compactingManual;
+    const info = m.pre_tokens ? ` ${fmtK(m.pre_tokens)} → ${fmtK(m.post_tokens || 0)} tokens.` : '';
+    CH.msgs.push({ role: 'tool', text: tr(`Conversación ${auto ? 'autocompactada' : 'resumida'}.${info} Claude conserva lo importante.`, `Conversation ${auto ? 'auto-compacted' : 'summarized'}.${info} Claude keeps what matters.`) });
+    CH.compactSeen = true; // un solo aviso por turno aunque lleguen varios eventos
     TOK.tipsShown.delete('ctx70'); TOK.tipsShown.delete('ctx150');
   }
   if (e.type === 'rate_limit_event' && e.rate_limit_info) {
@@ -1609,6 +1613,7 @@ function launchTurn(sent, { model, addDirs = [], status = '' } = {}) {
   try { p = claudeSpawn(args, { cwd: S.home, detached: !IS_WIN }); }
   catch (e) { return CH.msgs.push({ role: 'error', text: e.message }); }
   CH.proc = p; CH.status = status; CH.gotResult = false;
+  CH.compactSeen = false; CH.compactingManual = !!status; // status solo viene de /compact
   Object.assign(TURN, { start: Date.now(), out: 0, base: 0, est: 0, word: WORDSL()[Math.floor(Math.random() * WORDSL().length)] });
   CH.curCp = CH.checkpoints[sent] = {};
   p.stdin.end(sent);

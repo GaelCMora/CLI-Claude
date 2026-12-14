@@ -299,6 +299,15 @@ test('/cuenta: muestra el enlace en el IDE, no la pantalla completa de Claude Co
     assert(!out.includes('Full Claude Code'), 'abrió la pantalla completa de Claude Code');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+test('avisa cuando la conversación se autocompacta', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-test-'));
+  const claude = path.join(dir, 'claude.js');
+  fs.writeFileSync(claude, "const o=x=>console.log(JSON.stringify(x));o({type:'system',subtype:'compact_boundary'});o({type:'result',session_id:'s1',usage:{}})");
+  try {
+    const out = screen({ CLI_CLAUDE_BIN: claude, CLI_CLAUDE_ASK: 'hola' }).join('\n');
+    assert(out.includes('Conversación autocompactada'), 'no avisó de la autocompactación');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 test('modo empresa: apaga el acceso desde el celular', () => {
   writeCfg({ empresa: true });
   try { assert(screen({ CLI_CLAUDE_ASK: '/movil' }).join('\n').includes('Modo empresa'), '/movil no quedó bloqueado'); }

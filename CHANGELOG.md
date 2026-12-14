@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.17.2
+
+- Al autocompactarse la conversación, CLI Claude ahora lo dice en el chat: "Conversación autocompactada".
+
 ## 1.17.1
 
 - `/cuenta` ya no abre la pantalla completa de Claude Code: muestra el enlace de inicio de sesión en CLI Claude y abre el navegador.
